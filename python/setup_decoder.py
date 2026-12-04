@@ -1,4 +1,5 @@
-"""Install pinned media dependencies into a private Python 3.12 environment."""
+"""Install pinned media dependencies in a new or existing private Python environment."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -9,7 +10,13 @@ import sys
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-root, venv, requirements = map(Path, sys.argv[1:4])
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("root", type=Path)
+parser.add_argument("target", type=Path)
+parser.add_argument("requirements", type=Path)
+parser.add_argument("--existing-python", action="store_true", help="Install into the selected interpreter.")
+args = parser.parse_args()
+root, target, requirements = args.root, args.target, args.requirements
 version = "0.13.3"
 if platform.machine().lower() not in {"x86_64", "amd64"} or sys.platform not in {"linux", "win32"}:
     raise RuntimeError("Automatic media runtime setup requires Linux or Windows x64.")
@@ -38,11 +45,16 @@ if not uv.is_file():
         archive.unlink()
 
 env = dict(os.environ, UV_PYTHON_INSTALL_DIR=str(root / "python"), UV_CACHE_DIR=str(root / "uv-cache"))
-python = venv / ("Scripts/python.exe" if windows else "bin/python")
-for command in [
-    [uv, "python", "install", "3.12", "--no-bin"],
-    [uv, "venv", "--managed-python", "--python", "3.12", venv],
-    [uv, "pip", "install", "--python", python, "-r", requirements],
-    [python, "-c", "import numpy, scipy, matplotlib, soundfile, faster_whisper"],
-]:
+env.setdefault("UV_HTTP_TIMEOUT", "180")
+python = target if args.existing_python else target / ("Scripts/python.exe" if windows else "bin/python")
+commands = []
+if not args.existing_python:
+    commands.extend([
+        [uv, "python", "install", "3.12", "--no-bin"],
+        [uv, "venv", "--managed-python", "--python", "3.12", target],
+    ])
+commands.append([uv, "pip", "install", "--python", python, "-r", requirements])
+if not args.existing_python:
+    commands.append([python, "-c", "import numpy, scipy, matplotlib, soundfile, faster_whisper"])
+for command in commands:
     subprocess.run(command, check=True, cwd=root, env=env, stdout=sys.stderr)

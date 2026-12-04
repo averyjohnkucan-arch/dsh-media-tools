@@ -11,6 +11,14 @@ Audio analysis returns inline waveform/FFT/spectrogram and waterfall plots, meas
 
 ## Find existing media models
 
+To restore Whisper Small and the Qwen3 Omni captioner together, run this command from the installed plugin directory.
+
+```sh
+node src/restore-instance.mjs --models-root "/path/to/Models"
+```
+
+It downloads missing files, verifies their pinned hashes, saves both model bindings, and installs the private audio decoder and Linux x64 CUDA 13 Omni runtime. The weights go under `Models/dsh-media-tools`. The shared DSH model downloader uses the same layout. Set `DSH_MEDIA_CONFIG` to choose a different settings file or pass `--models-only` to save the weights and bindings independently of runtime setup. The command prints its verified paths as JSON.
+
 Open **Settings → Media Tools**, choose the parent folder containing your model assets and select **Scan folder and subfolders**. Review and save detected Whisper and Qwen3 Omni selections. **Download models from Hugging Face** offers both pinned sets and lets you use them after verification. The runtime panel shows which processing features are available. For native temporal video or Omni inference, also provision the standalone backend in the [backend guide](docs/standalone-backends.md).
 
 ## Install in DSH

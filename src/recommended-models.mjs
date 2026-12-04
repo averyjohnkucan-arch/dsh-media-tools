@@ -1,5 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {createReadStream, constants} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
 import {mkdir, readFile, rename, open, lstat, realpath} from 'node:fs/promises';
 import {dirname, resolve, relative, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -8,6 +9,22 @@ import {fileURLToPath} from 'node:url';
 export class RecommendedModels {
  constructor(catalogUrl, root, fetcher=fetch){this.catalogUrl=catalogUrl;this.root=resolve(root);this.fetcher=fetcher;this.jobs=new Map();this.closed=false;}
  async catalog(){return JSON.parse(await readFile(this.catalogUrl,'utf8'));}
+ async acquire(modelId, signal) {
+  signal?.throwIfAborted();
+  const {id} = await this.action('recommendedDownload', {id:modelId});
+  const job = this.jobs.get(id);
+  const cancel = () => job.controller.abort();
+  signal?.addEventListener('abort', cancel, {once:true});
+  try {
+   if (signal?.aborted) cancel();
+   await job.promise;
+   signal?.throwIfAborted();
+   if (job.status !== 'complete') throw Error(job.progress);
+   return job;
+  } finally {
+   signal?.removeEventListener('abort', cancel);
+  }
+ }
  async list(){return {...await this.catalog(),directory:this.root,jobs:[...this.jobs.values()].map(({promise,controller,...job})=>job)};}
  async action(action,payload={}){
   if(this.closed)throw Error('Plugin is unloaded.');
@@ -60,17 +77,65 @@ export class RecommendedModels {
   if(!/^[\w.-]+\/[\w.-]+$/.test(file.repo)||!/^[a-f0-9]{40}$/.test(file.revision)||!(file.sha256||file.gitBlob))throw Error('Catalog download requires a repository, immutable revision and content hash.');
   const path=await this.safePath(directory,file.target),part=await this.safePath(directory,file.target+'.part');
   try{await lstat(path);job.progress='Verifying '+file.name;await this.digest(path,file,signal);job.received+=(await lstat(path)).size;return path;}catch(e){if(e.code!=='ENOENT')throw e;}
-  let offset=0;try{offset=(await lstat(part)).size;}catch(e){if(e.code!=='ENOENT')throw e;}
   const url='https://huggingface.co/'+file.repo+'/resolve/'+file.revision+'/'+file.file.split('/').map(encodeURIComponent).join('/');
-  const response=await this.fetcher(url,{headers:offset?{Range:'bytes='+offset+'-'}:{},signal});
-  if(response.status===416&&file.size===offset){await this.digest(part,file,signal);await rename(part,path);job.received+=offset;return path;}
-  if(!response.ok||!response.body)throw Error('Download failed ('+response.status+'): '+file.name);
-  if(offset&&response.status===206&&!response.headers.get('content-range')?.startsWith('bytes '+offset+'-'))throw Error('Invalid resumed download range.');
-  if(response.status!==206)offset=0;
-  const handle=await open(part,(offset?constants.O_APPEND:constants.O_TRUNC)|constants.O_CREAT|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
-  job.received+=offset;job.progress='Downloading '+file.name;
-  try{for await(const block of response.body){signal.throwIfAborted();await handle.writeFile(block);job.received+=block.byteLength;}}finally{await handle.close();}
-  job.progress='Verifying '+file.name;await this.digest(part,file,signal);signal.throwIfAborted();
+  const receivedBeforeFile = job.received;
+  const partialSize = async () => {
+   try { return (await lstat(part)).size; }
+   catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
+  };
+  let failures = 0;
+  while (true) {
+   signal.throwIfAborted();
+   const offset = await partialSize();
+   if (file.size != null && offset > file.size) throw Error('Partial model exceeds pinned size: '+file.name);
+   if (offset > 0 && offset === file.size) break;
+   try {
+    const response = await this.fetcher(url, {headers:offset?{Range:'bytes='+offset+'-'}:{},signal});
+    if (!response.ok || !response.body) {
+     const error = Error('Download failed ('+response.status+'): '+file.name);
+     error.retryable = [408,425,429,500,502,503,504].includes(response.status);
+     await response.body?.cancel();
+     throw error;
+    }
+    const resume = response.status === 206;
+    let expectedEnd = file.size;
+    if (resume) {
+     const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '');
+     if (!range || Number(range[1]) !== offset || Number(range[2]) < offset ||
+         Number(range[2]) >= Number(range[3]) || (file.size != null && Number(range[3]) !== file.size)) {
+      await response.body.cancel();
+      throw Error('Invalid resumed download range: '+file.name);
+     }
+     expectedEnd = Number(range[2]) + 1;
+    }
+    let written = resume ? offset : 0;
+    const handle = await open(part, (resume?constants.O_APPEND:constants.O_TRUNC)|constants.O_CREAT|constants.O_WRONLY|constants.O_NOFOLLOW, 0o600);
+    job.progress = 'Downloading '+file.name;
+    job.received = receivedBeforeFile + written;
+    try {
+     for await (const block of response.body) {
+      signal.throwIfAborted();
+      if (expectedEnd != null && written+block.byteLength>expectedEnd) throw Error('Download exceeds pinned range or size: '+file.name);
+      await handle.writeFile(block);
+      written += block.byteLength;
+      job.received = receivedBeforeFile + written;
+     }
+    } finally { await handle.close(); }
+    if (expectedEnd != null && written !== expectedEnd) throw Object.assign(Error('Incomplete download: '+file.name), {retryable:true});
+    if (file.size == null || written === file.size) break;
+    failures = 0;
+   } catch (error) {
+    signal.throwIfAborted();
+    if (!(error.retryable || error instanceof TypeError)) throw error;
+    failures = (await partialSize())>offset ? 0 : failures+1;
+    if (failures >= 3) throw error;
+    await delay(500 * (failures+1), undefined, {signal});
+   }
+  }
+  job.progress='Verifying '+file.name;
+  await this.digest(part,file,signal);
+  signal.throwIfAborted();
+  job.received = receivedBeforeFile + (await lstat(part)).size;
   await rename(part,path);return path;
  }
  async dispose(){this.closed=true;for(const job of this.jobs.values())job.controller.abort();await Promise.allSettled([...this.jobs.values()].map(j=>j.promise).filter(Boolean));}

@@ -56,9 +56,10 @@ async function saveSettings(change) {
   }
 }
 
-export function createSetupActions(signal) {
+export function createSetupActions(signal, downloads = new RecommendedModels(
+  new URL('./recommended-models.json', import.meta.url), path.join(path.dirname(configPath()), 'recommended-models')
+)) {
   let busy = false;
-  const downloads = new RecommendedModels(new URL('./recommended-models.json',import.meta.url),path.join(path.dirname(configPath()),'recommended-models'));
   const handle = async (action, payload = {}) => {
     if (['recommended','recommendedDownload','recommendedCancel'].includes(action)) {
       return downloads.action(action,payload);
@@ -138,8 +139,10 @@ export function createSetupActions(signal) {
         try { await fs.access(path.join(runtime,'runtime-receipt.json'));await fs.access(llama_server); }
         catch { await installNativeRuntime(runtime); }
         signal.throwIfAborted();
-        await run(cfg.python, ['-m','ensurepip'], {signal,timeout:120000});
-        await run(cfg.python, ['-m','pip','install','--disable-pip-version-check','-r',fileURLToPath(new URL('../requirements-cuda.txt',import.meta.url))], {signal,timeout:600000});
+        await run(cfg.python, [
+          fileURLToPath(new URL('../python/setup_decoder.py', import.meta.url)), directory, cfg.python,
+          fileURLToPath(new URL('../requirements-cuda.txt', import.meta.url)), '--existing-python',
+        ], {signal,timeout:7200000});
         await saveSettings({backend:{
           schema:1, cacheDirectory:runtime, libraryDirs:[path.join(runtime,'omni')],
           llama_server, ...cfg.models.omni, whisper_model:cfg.whisperModel, gpu:0,

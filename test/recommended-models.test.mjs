@@ -15,6 +15,19 @@ async function fixture(t,fetcher,override={}){
  const models=new RecommendedModels(pathToFileURL(catalog),join(root,'downloads'),fetcher);t.after(()=>models.dispose());return{models,root,file};
 }
 async function settled(models){await Promise.all([...models.jobs.values()].map(j=>j.promise));return(await models.list()).jobs.at(-1);}
+test('unattended restore resumes an interrupted transfer and validates the returned range', async t => {
+ let count=0;
+ const {models}=await fixture(t,async (_url,options)=>{
+  if (++count===1) return new Response(bytes.subarray(0,6));
+  assert.equal(options.headers.Range,'bytes=6-');
+  return new Response(bytes.subarray(6),{status:206,headers:{'content-range':'bytes 6-'+(bytes.length-1)+'/'+bytes.length}});
+ });
+ const job=await models.acquire('sample');
+ assert.equal(job.received,bytes.length);
+ assert.deepEqual(await readFile(job.paths[0].path),bytes);
+ const bad=await fixture(t,async()=>new Response(bytes,{status:206,headers:{'content-range':'bytes 0-4/5'}}));
+ await assert.rejects(bad.models.acquire('sample'),/Invalid resumed download range/);
+});
 test('downloads pinned bytes, verifies and records provenance; repeated use verifies existing files',async t=>{
  let requests=0;const{models,root}=await fixture(t,async url=>{requests++;assert.match(url,/\/resolve\/a{40}\/weights.gguf$/);return new Response(bytes);});
  await models.action('recommendedDownload',{id:'sample'});let job=await settled(models);assert.equal(job.status,'complete');assert.deepEqual(await readFile(job.paths[0].path),bytes);
