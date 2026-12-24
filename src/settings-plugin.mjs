@@ -14,7 +14,7 @@ export function apply(ctx) {
     abort.abort(Error('Media settings plugin disabled.'));
     await actionHandler.dispose();
   });
-  ctx.on('webserver/index-inject', items => items.push({kind:'global', name:'__DSH_MEDIA_TOOLS__', value:connection}));
+  ctx.on('webserver/index-inject', (items, peer) => { if (peer && peer.principal?.kind !== 'owner') return; items.push({kind:'global', name:'__DSH_MEDIA_TOOLS__', value:connection}); });
   ctx.inject(['connection'], scope => scope.effect(() => ctx.webServer.register({
     kind:'exact', path:path + '/connection',
     handler(req,res) {
