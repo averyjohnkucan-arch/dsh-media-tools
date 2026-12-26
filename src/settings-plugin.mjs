@@ -17,12 +17,18 @@ export function apply(ctx) {
   ctx.on('webserver/index-inject', (items, peer) => { if (peer && peer.principal?.kind !== 'owner') return; items.push({kind:'global', name:'__DSH_MEDIA_TOOLS__', value:connection}); });
   ctx.inject(['connection'], scope => scope.effect(() => ctx.webServer.register({
     kind:'exact', path:path + '/connection',
-    handler(req,res) {
+    async handler(req,res,peer) {
       res.setHeader('Cache-Control','no-store');
       if (req.method !== 'GET' || req.headers.origin && req.headers.origin !== ctx.webServer.getOrigin()) {
         res.writeHead(403);res.end();return;
       }
-      if (!scope.connection.authorizeIndex(req,res)) return;
+      if (peer) {
+        if (peer.principal?.kind !== 'owner') { res.writeHead(403);res.end();return; }
+      } else if (typeof scope.connection?.authorizeIndex === 'function') {
+        if (!(await scope.connection.authorizeIndex(req,res)) || res.writableEnded) return;
+      } else {
+        res.writeHead(401);res.end();return;
+      }
       res.setHeader('Content-Type','application/json');
       res.end(JSON.stringify(connection));
     },
