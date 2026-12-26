@@ -2,21 +2,56 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadConfig} from './config.mjs';
-import {run} from './process.mjs';
-import {sourceFile, safeDirectory} from './files.mjs';
+import {run, runCapture} from './process.mjs';
+import {sourceFile, safeDirectory, resolveWorkspaceOutput, mimeTypeForPath} from './files.mjs';
 import {commandBackend} from './adapters/command.mjs';
 import {bundledBackend} from './adapters/bundled.mjs';
 import {localV2} from './adapters/local-v2.mjs';
 const python = file => fileURLToPath(new URL('../python/' + file, import.meta.url));
-export const operations = ['analyze_audio', 'edit_audio', 'transcribe_audio', 'listen_audio', 'probe_video', 'analyze_video', 'convert_audio', 'convert_video'];
+export const operations = ['analyze_audio', 'edit_audio', 'transcribe_audio', 'listen_audio', 'probe_video', 'analyze_video', 'convert_audio', 'convert_video', 'run_ffmpeg'];
 const finite = (n, min, max, label) => { if (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max) throw Error(`Invalid ${label}: expected ${min}–${max}`); return n; };
+const DISALLOWED_SCHEMES = /^(https?|ftps?|rtsp|rtmp|rtmps|tcp|udp|tls|srt|sftp|ssh|smb|gopher|mmsh|mmst|hls|file|subfile|concat:http|crypto\+http):/i;
+const VIRTUAL_FORMATS = new Set(['lavfi', 'null', 'rawvideo']);
+async function validateFfmpegArgs(workspace, argv) {
+  if (!Array.isArray(argv) || argv.length === 0 || argv.length > 128) {
+    throw Error('args must be a non-empty array of 1–128 strings');
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (typeof arg !== 'string' || arg.length > 4096 || arg.includes('\0')) {
+      throw Error(`Invalid ffmpeg argument at index ${i}`);
+    }
+    if (arg === '-protocol_whitelist' || arg.startsWith('-protocol_whitelist=')) {
+      throw Error('Overriding -protocol_whitelist is not permitted');
+    }
+    if (DISALLOWED_SCHEMES.test(arg)) {
+      throw Error(`Disallowed URI/protocol in ffmpeg argument: ${arg}`);
+    }
+    if (arg.startsWith('/') || arg.startsWith('~') || /^[A-Za-z]:[\\/]/.test(arg) || /(^|[\\/])\.\.([\\/]|$)/.test(arg)) {
+      throw Error(`Absolute or traversal paths are not permitted in ffmpeg argument: ${arg}`);
+    }
+  }
+  let prevFormat = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '-f' && i + 1 < argv.length) {
+      prevFormat = argv[i + 1];
+    } else if (arg === '-i' && i + 1 < argv.length) {
+      const target = argv[i + 1];
+      if (!VIRTUAL_FORMATS.has(prevFormat) && target !== '-' && !target.includes('=')) {
+        await sourceFile(workspace, target);
+      }
+      prevFormat = null;
+    }
+  }
+}
 export async function execute(operation, args, {workspace, sessionId = 'cli', signal, config: overrides} = {}) {
   if (!operations.includes(operation)) throw Error('Unknown media operation');
   if (!workspace) throw Error('An explicit workspace is required');
   workspace = await fs.realpath(workspace);
   signal?.throwIfAborted();
   const config = await loadConfig(overrides);
-  const source = await sourceFile(workspace, args.source_path);
+  const source = operation === 'run_ffmpeg' ? null : await sourceFile(workspace, args.source_path);
   const root = await safeDirectory(workspace, '.dsh-media');
   const output = await fs.mkdtemp(path.join(root, operation + '-'));
   const relative = file => path.relative(workspace, path.join(output, file));
@@ -24,7 +59,41 @@ export async function execute(operation, args, {workspace, sessionId = 'cli', si
   try {
     const environment = {DSH_MEDIA_WORKSPACE: workspace, DSH_MEDIA_FFMPEG: config.ffmpeg, DSH_MEDIA_FFPROBE: config.ffprobe};
     const call = (command, argv, more = {}) => run(command, argv, {cwd: workspace, signal, env: environment, ...more});
-    if (operation === 'analyze_audio') {
+    if (operation === 'run_ffmpeg') {
+      const tool = args.tool ?? 'ffmpeg';
+      if (tool !== 'ffmpeg' && tool !== 'ffprobe') throw Error('tool must be "ffmpeg" or "ffprobe"');
+      await validateFfmpegArgs(workspace, args.args);
+      const timeout = finite(args.timeout_seconds ?? 180, 1, 600, 'timeout_seconds') * 1000;
+      const binary = tool === 'ffprobe' ? config.ffprobe : config.ffmpeg;
+      const prefix = tool === 'ffprobe'
+        ? ['-hide_banner', '-protocol_whitelist', 'file,pipe,data']
+        : ['-nostdin', '-hide_banner', '-protocol_whitelist', 'file,pipe,data'];
+      const {stdout, stderr} = await runCapture(binary, [...prefix, ...args.args], {cwd: workspace, signal, env: environment, timeout});
+      const verifiedOutputs = [];
+      if (args.output_paths !== undefined) {
+        if (!Array.isArray(args.output_paths) || args.output_paths.length > 8) {
+          throw Error('output_paths must be an array of at most 8 workspace-relative paths');
+        }
+        for (const relPath of args.output_paths) {
+          const absPath = await resolveWorkspaceOutput(workspace, relPath);
+          const info = await fs.stat(absPath);
+          if (!info.isFile() || info.size > 256 * 1024 ** 2) {
+            throw Error(`Output file is missing, not regular, or exceeds 256 MiB: ${relPath}`);
+          }
+          const relOut = path.relative(workspace, absPath);
+          verifiedOutputs.push({path: relOut, bytes: info.size, mimeType: mimeTypeForPath(absPath)});
+          artifacts.push({path: relOut, mimeType: mimeTypeForPath(absPath)});
+        }
+      }
+      result = {
+        tool,
+        binary: path.basename(binary),
+        exit_code: 0,
+        stdout: stdout.slice(-8000),
+        stderr: stderr.slice(-8000),
+        output_paths: verifiedOutputs,
+      };
+    } else if (operation === 'analyze_audio') {
       const start = finite(args.start_seconds ?? 0, 0, 864000, 'start_seconds');
       const duration = finite(args.duration_seconds ?? 30, 0.001, 120, 'duration_seconds');
       const channel = finite(args.channel ?? 0, 0, 31, 'channel');

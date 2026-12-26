@@ -21,6 +21,8 @@ export async function browseFolders(path) {
   return {path: root, parent: dirname(root), entries};
 }
 
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'venv', '.venv', '__pycache__', '.cache']);
+
 export async function modelFiles(path, names) {
   const root = await absoluteDirectory(path);
   const files = new Map();
@@ -33,9 +35,10 @@ export async function modelFiles(path, names) {
     seen.add(directory);
     try {
       for await (const entry of await opendir(directory)) {
-        if (++inspected > 50000) throw Error('This scan would exceed 50,000 entries. Choose a narrower folder.');
+        if (++inspected > 250000) throw Error('This scan would exceed 250,000 entries. Choose a narrower folder.');
         const path = join(directory, entry.name);
         if (entry.isDirectory()) {
+          if (SKIP_DIRS.has(entry.name)) continue;
           await walk(path, depth + 1);
           continue;
         }

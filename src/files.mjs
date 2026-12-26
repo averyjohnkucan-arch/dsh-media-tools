@@ -18,6 +18,38 @@ export async function safeDirectory(workspace, name) {
   }
   return current;
 }
+export async function resolveWorkspaceOutput(workspace, name) {
+  if (typeof name !== 'string' || !name.trim() || path.isAbsolute(name) || name.split(/[\\/]/).includes('..')) {
+    throw Error('Output path must be a workspace-relative path without traversal');
+  }
+  const dest = path.resolve(workspace, name);
+  if (!inside(workspace, dest)) throw Error('Output path escapes workspace');
+  let parent = dest;
+  for (;;) {
+    try {
+      const actual = await fs.realpath(parent);
+      if (actual !== workspace && !inside(workspace, actual)) {
+        throw Error('Output path follows a symlink outside the workspace');
+      }
+      break;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const next = path.dirname(parent);
+      if (next === parent) throw error;
+      parent = next;
+    }
+  }
+  return dest;
+}
+const MIME_BY_EXT = {
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
+  '.gif': 'image/gif', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
+  '.json': 'application/json',
+};
+export function mimeTypeForPath(filePath) {
+  return MIME_BY_EXT[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+}
 export function selectAttachment(events, id, kind) {
   const match = kind === 'video' ? /\.(mp4|mov|m4v|mkv|webm|avi|mpeg|mpg|ts|gif|flv|asf)$/i : /\.(wav|mp3|flac|ogg|opus|m4a|aac|aiff?|wma|ape|ac3|amr|webm|mp4|mov|m4v|mkv)$/i;
   const known = new Map(); let latest = [];

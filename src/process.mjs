@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 // No shell interpolation. Every call waits for child termination before releasing scratch.
-export function run(command, args, {signal, cwd, env = {}, input, timeout = 180000, maxBytes = 16 * 1024 ** 2} = {}) {
+export function runCapture(command, args, {signal, cwd, env = {}, input, timeout = 180000, maxBytes = 16 * 1024 ** 2} = {}) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {cwd, env: {...process.env, ...env}, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
@@ -21,8 +21,12 @@ export function run(command, args, {signal, cwd, env = {}, input, timeout = 1800
       clearTimeout(timer); clearTimeout(escalation); signal?.removeEventListener('abort', abort);
       if (failure) reject(failure);
       else if (code !== 0) reject(Error(`Media worker exited ${code}: ${err}`));
-      else resolve(Buffer.concat(out).toString('utf8'));
+      else resolve({stdout: Buffer.concat(out).toString('utf8'), stderr: err});
     });
     if (signal?.aborted) abort();
   });
+}
+export async function run(command, args, options = {}) {
+  const {stdout} = await runCapture(command, args, options);
+  return stdout;
 }

@@ -5,9 +5,9 @@ Two independent DSH/Cordis plugins, agent skills, a CLI and a stdio MCP server, 
 | Plugin | Selectable tools |
 | --- | --- |
 | Audio | `analyze_audio`, `edit_audio`, `convert_audio`, `transcribe_audio`, `listen_audio` |
-| Video | `probe_video`, `convert_video`, `analyze_video` |
+| Video | `probe_video`, `convert_video`, `analyze_video`, `run_ffmpeg` |
 
-Audio analysis returns inline waveform/FFT/spectrogram and waterfall plots, measured digital levels, and numerical spectrum data. Editing creates a new WAV. Conversion supports audio extraction plus WAV/FLAC/MP3/M4A/OGG and MP4/WebM/GIF. CPU Whisper supplies timestamped speech. Omni supplies fallible sound descriptions. Native video preserves temporal frames, aligned audio and engine evidence.
+Bundled static `ffmpeg` and `ffprobe` binaries are exposed directly through **`run_ffmpeg`** (both in the DSH plugin and in the bundled MCP server / CLI), confined to the active workspace with protocol whitelisting and optional `output_paths` artifact attachment — so no system `ffmpeg` installation is required. Audio analysis returns inline waveform/FFT/spectrogram and waterfall plots, measured digital levels, and numerical spectrum data. Editing creates a new WAV. Conversion supports audio extraction plus WAV/FLAC/MP3/M4A/OGG and MP4/WebM/GIF. CPU Whisper supplies timestamped speech. Omni supplies fallible sound descriptions. Native video preserves temporal frames, aligned audio and engine evidence.
 
 ## Find existing media models
 
@@ -68,7 +68,7 @@ The installer prints the runtime path. Add this server to your MCP client:
 }
 ```
 
-The official MCP SDK server exposes all eight tools and returns plot image blocks, saved files and report JSON. Select tools normally in your client. Audio playback uses returned WAV paths where the client supports it. Allow a long tool timeout for GPU jobs. For Codex, the setup syntax is documented in [official MCP configuration](https://learn.chatgpt.com/docs/extend/mcp).
+The official MCP SDK server exposes all nine tools (including `run_ffmpeg` for bundled static `ffmpeg` / `ffprobe`) and returns plot image blocks, saved files and report JSON. Select tools normally in your client. Audio playback uses returned WAV paths where the client supports it. Allow a long tool timeout for GPU jobs. For Codex, the setup syntax is documented in [official MCP configuration](https://learn.chatgpt.com/docs/extend/mcp).
 
 ## CLI
 

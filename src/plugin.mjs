@@ -32,7 +32,7 @@ export function installPlugin(ctx, kind, config = {}) {
         let staging;
         try {
           const input = {...args};
-          if (!input.source_path) {
+          if (definition.requiresSource !== false && !input.source_path) {
             const ref = selectAttachment(exec.agent.session.snapshotEvents(), input.attachment_id, kind);
             const root = await safeDirectory(workspace, '.dsh-media');
             staging = await fs.mkdtemp(path.join(root, 'upload-'));
