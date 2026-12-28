@@ -24,19 +24,17 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
 
   const labels = {
     ffmpeg:'Audio/video decoder', ffprobe:'Container and stream inspector', dsp:'Audio analysis',
-    whisper:'Whisper speech transcription', listen_backend:'Omni audio interpretation',
-    universal_video:'Universal video fallback (frames + speech)',
-    native_video_backend:'Legacy standalone native video backend',
+    whisper:'Whisper speech transcription (CPU-only)', listen_backend:'Audio Flamingo Next captioner (GPU)',
+    universal_video:'Universal video fallback (2 fps frames + interleaved audio)',
   };
 
   function Setup() {
     const [status,setStatus] = useState(null), [folder,setFolder] = useState('');
     const [browse,setBrowse] = useState(null), [scan,setScan] = useState(null);
-    const [whisper,setWhisper] = useState(''), [error,setError] = useState('');
-    const [notice,setNotice] = useState(''), [busy,setBusy] = useState(false);
+    const [afNext,setAfNext] = useState(''), [whisper,setWhisper] = useState('');
+    const [error,setError] = useState(''), [notice,setNotice] = useState(''), [busy,setBusy] = useState(false);
     const [catalog,setCatalog] = useState(null), [showDownloads,setShowDownloads] = useState(false);
     const [videoMode,setVideoMode] = useState('auto');
-    const omni = Boolean(scan?.paths.omni_model && scan?.paths.omni_projector);
     useEffect(() => {
       request('status').then(value => {
         setStatus(value);
@@ -72,21 +70,25 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
         h('button',{disabled:busy,onClick:()=>openFolder(folder)},'Browse folders'),
         h('button',{disabled:busy||!folder.trim(),onClick:()=>work(async()=>{
           const result = await request('scan',{path:folder});
-          setScan(result);setWhisper(result.whisper.length===1 ? result.whisper[0] : '');setBrowse(null);
+          setScan(result);
+          setAfNext(result.afNext?.length === 1 ? result.afNext[0] : '');
+          setWhisper(result.whisper?.length === 1 ? result.whisper[0] : '');
+          setBrowse(null);
         })},'Scan folder and subfolders')),
       browse && h('div',{style:{maxHeight:180,overflow:'auto'}},
         h('button',{disabled:busy,onClick:()=>openFolder(browse.parent)},'Up'),
         h('button',{onClick:()=>setBrowse(null)},'Close folders'),
         ...browse.entries.map(entry=>h('button',{key:entry.path,disabled:busy,onClick:()=>openFolder(entry.path)},entry.name))),
       scan && h('div',null,
-        h('p',null,omni ? 'Found Qwen3 Omni Captioner Q4 and its BF16 projector. Audio interpretation also needs Whisper and a compatible Omni runtime.' :
-          'Omni Captioner set incomplete. ' + scan.issues.join(', ')),
+        scan.afNext?.length ? h('label',null,'Audio Flamingo Next Captioner',h('select',{value:afNext,onChange:event=>setAfNext(event.target.value)},
+          h('option',{value:''},'Choose a model'),
+          ...scan.afNext.map(path=>h('option',{value:path,key:path},path)))) : h('p',null,'No Audio Flamingo Next Captioner model directory found.'),
         ...scan.warnings.map(warning=>h('p',{key:warning},warning)),
-        scan.whisper.length ? h('label',null,'Whisper model',h('select',{value:whisper,onChange:event=>setWhisper(event.target.value)},
+        scan.whisper?.length ? h('label',null,'Whisper model',h('select',{value:whisper,onChange:event=>setWhisper(event.target.value)},
           h('option',{value:''},'Choose a model'),
           ...scan.whisper.map(path=>h('option',{value:path,key:path},path)))) : h('p',null,'No local faster-whisper model directory found.'),
-        h('button',{disabled:busy||!omni&&!whisper,onClick:()=>work(async()=>{
-          await request('saveModels',{folder,useOmni:omni,whisper});setNotice('Model selections saved.');
+        h('button',{disabled:busy||(!afNext&&!whisper),onClick:()=>work(async()=>{
+          await request('saveModels',{folder,afNext,whisper});setNotice('Model selections saved.');
           setStatus(await request('status'));
         })},'Save detected models')),
       h('details',{onToggle:event=>setShowDownloads(event.currentTarget.open)},
@@ -112,7 +114,7 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
         h('label',null,'Default analyze_video path ',h('select',{value:videoMode,disabled:busy,onChange:event=>setVideoMode(event.target.value)},
           h('option',{value:'auto'},'Auto — native GPU video when model supports it, universal fallback otherwise'),
           h('option',{value:'native'},'Native GPU video only (fail if model does not advertise video)'),
-          h('option',{value:'universal'},'Universal frames + speech (force fallback for benchmarking)'))),
+          h('option',{value:'universal'},'Universal frames + interleaved audio (force fallback for benchmarking)'))),
         ' ',
         h('button',{disabled:busy,onClick:()=>work(async()=>{
           await request('saveVideoMode',{mode:videoMode});
@@ -121,20 +123,21 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
         })},'Save mode')),
       h('div',null,
         h('h3',null,'Runtime status'),
-        status?.models?.omni && h('p',null,'Omni Captioner model and projector saved.'),
+        status?.models?.af_next && h('p',null,'Audio Flamingo Next Captioner model saved.'),
         status?.whisperModel && h('p',null,'Whisper model saved.'),
         status && h('ul',null,...Object.entries(labels).map(([key,label])=>{
           const check = status.checks[key];
-          const state = check.ok ? (check.requires_live_qualification ? 'paths ready, inference untested' : 'ready') :
+          if (!check) return null;
+          const state = check.ok ? (check.requires_live_qualification ? 'paths ready' : 'ready') :
             (check.error || 'setup needed');
           return h('li',{key},label + ' · ' + state);
         })),
         h('button',{disabled:busy,onClick:()=>work(async()=>setStatus(await request('status')))},'Check runtime'),
-        status?.platform === 'linux' && status.models?.omni && status.whisperModel && status.checks.dsp.ok && !status.checks.listen_backend.configured &&
+        status?.platform === 'linux' && status.models?.af_next && status.whisperModel && status.checks.dsp.ok && !status.checks.listen_backend.configured &&
           h('button',{disabled:busy,onClick:()=>work(async()=>{
-            await request('setupOmni');setNotice('Omni audio runtime installed.');
+            await request('setupAudioCaptioner');setNotice('Audio Flamingo Next runtime configured.');
             setStatus(await request('status'));
-          })},'Install Omni audio runtime'),
+          })},'Enable Audio Flamingo Next runtime'),
         status && !status.checks.dsp?.ok && h('button',{disabled:busy,onClick:()=>work(async()=>{
           await request('setupDecoder');setNotice('Audio analysis and transcription dependencies installed.');
           setStatus(await request('status'));

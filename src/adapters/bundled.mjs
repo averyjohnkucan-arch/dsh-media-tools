@@ -9,7 +9,7 @@ export async function nativeLibraryPath(config, signal, pythonBin = config.pytho
 export async function bundledBackend(request, config, signal) {
   const backend=config.backend;
   if (!backend) throw Error('Run dsh-media setup-backends to provision the bundled inference runtime and model paths.');
-  const pythonBin=(request.operation==='listen_audio' && backend.captioner_python) ? backend.captioner_python : config.python;
+  const pythonBin=backend.captioner_python || config.python;
   const libraryPath=await nativeLibraryPath(config, signal, pythonBin);
   const scratch=await fs.mkdtemp('/tmp/dsh-media-native-');
   const env={DSH_MEDIA_JOB_DIRECTORY:scratch,DSH_MEDIA_BACKEND_CONFIG:JSON.stringify(backend),DSH_MEDIA_FFMPEG:config.ffmpeg,DSH_MEDIA_FFPROBE:config.ffprobe,

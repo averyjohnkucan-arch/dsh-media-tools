@@ -1,7 +1,7 @@
 {
   "name": "dsh-media-tools",
-  "version": "0.5.0",
-  "description": "Portable audio and native temporal video tools, Cordis plugins, agent skills, CLI and MCP server",
+  "version": "0.6.0",
+  "description": "Portable audio (Audio Flamingo Next + CPU Whisper) and 2 fps native/universal video tools, Cordis plugins, agent skills, CLI and MCP server",
   "type": "module",
   "license": "MIT",
   "engines": {

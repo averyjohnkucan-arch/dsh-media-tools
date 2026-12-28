@@ -21,9 +21,7 @@ def check_gpu_available(backend_cfg: dict) -> None:
     are allowed as long as free VRAM meets the required threshold for the captioner.
     """
     gpu_index = str(backend_cfg.get('gpu', 0))
-    engine = backend_cfg.get('captioner_engine') or ('af-next' if backend_cfg.get('af_next_model') else 'qwen3-omni')
-    default_min_free = 16000 if engine == 'af-next' else 13000
-    min_free_mb = int(backend_cfg.get('min_free_vram_mb', default_min_free))
+    min_free_mb = int(backend_cfg.get('min_free_vram_mb', 16000))
     max_other_app_mb = int(backend_cfg.get('max_other_app_vram_mb', 2048))
 
     free_raw = subprocess.run(

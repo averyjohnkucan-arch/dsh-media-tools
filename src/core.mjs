@@ -209,15 +209,12 @@ export async function doctor(overrides) {
   } else checks.whisper = {ok:false,error:'Set whisperModel to a local faster-whisper model directory (transcribe_audio is CPU Whisper-only)'};
   let local;
   if(config.backend){
-    const engine = config.backend.captioner_engine || (config.backend.af_next_model ? 'af-next' : 'qwen3-omni');
-    const requiredKeys = engine === 'af-next'
-      ? ['af_next_model', 'whisper_model', ...(config.backend.captioner_python ? ['captioner_python'] : [])]
-      : ['llama_server', 'omni_model', 'omni_projector', 'whisper_model'];
+    const requiredKeys = ['af_next_model', 'whisper_model', ...(config.backend.captioner_python ? ['captioner_python'] : [])];
     try {
       for(const key of requiredKeys) await fs.access(config.backend[key]);
-      local={configured:true,ok:true,engine,mode:'bundled-on-demand',requiresV2Service:false,requires_live_qualification:true};
+      local={configured:true,ok:true,engine:'af-next',mode:'bundled-on-demand',requiresV2Service:false,requires_live_qualification:true};
     }
-    catch(e){local={configured:true,ok:false,engine,mode:'bundled-on-demand',error:e.message};}
+    catch(e){local={configured:true,ok:false,engine:'af-next',mode:'bundled-on-demand',error:e.message};}
   }
   if (!config.backend && config.localAIV2Root) {
     try {

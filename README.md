@@ -1,25 +1,25 @@
 # dsh-media-tools
 
-Two independent DSH/Cordis plugins, agent skills, a CLI and a stdio MCP server, with included on-demand Omni listening and native temporal video backends. The old Local AI v2 application does not need to run.
+Two independent DSH/Cordis plugins, agent skills, a CLI and a stdio MCP server, with NVIDIA Audio Flamingo Next Captioner (BF16) for timestamped sound/music/SFX listening, CPU Whisper for speech transcription, and 2 fps native/universal video analysis.
 
 | Plugin | Selectable tools |
 | --- | --- |
 | Audio | `analyze_audio`, `edit_audio`, `convert_audio`, `transcribe_audio`, `listen_audio` |
 | Video | `probe_video`, `convert_video`, `analyze_video`, `run_ffmpeg` |
 
-Bundled static `ffmpeg` and `ffprobe` binaries are exposed directly through **`run_ffmpeg`** (both in the DSH plugin and in the bundled MCP server / CLI), confined to the active workspace with protocol whitelisting and optional `output_paths` artifact attachment — so no system `ffmpeg` installation is required. Audio analysis returns inline waveform/FFT/spectrogram and waterfall plots, measured digital levels, and numerical spectrum data. Editing creates a new WAV. Conversion supports audio extraction plus WAV/FLAC/MP3/M4A/OGG and MP4/WebM/GIF. CPU Whisper supplies timestamped speech. Omni supplies fallible sound descriptions. Native video preserves temporal frames, aligned audio and engine evidence.
+Bundled static `ffmpeg` and `ffprobe` binaries are exposed directly through **`run_ffmpeg`** (both in the DSH plugin and in the bundled MCP server / CLI), confined to the active workspace with protocol whitelisting and optional `output_paths` artifact attachment — so no system `ffmpeg` installation is required. Audio analysis returns inline waveform/FFT/spectrogram and waterfall plots, measured digital levels, and numerical spectrum data. Editing creates a new WAV. Conversion supports audio extraction plus WAV/FLAC/MP3/M4A/OGG and MP4/WebM/GIF. CPU Whisper supplies timestamped speech. NVIDIA Audio Flamingo Next Captioner supplies timestamped sound/music/SFX descriptions. `analyze_video` runs Audio Flamingo Next automatically interleaved with every audio-bearing 2 fps video chunk.
 
 ## Find existing media models
 
-To restore Whisper Small and the Qwen3 Omni captioner together, run this command from the installed plugin directory.
+To restore Whisper Small and NVIDIA Audio Flamingo Next Captioner together, run this command from the installed plugin directory.
 
 ```sh
 node src/restore-instance.mjs --models-root "/path/to/Models"
 ```
 
-It downloads missing files, verifies their pinned hashes, saves both model bindings, and installs the private audio decoder and Linux x64 CUDA 13 Omni runtime. The weights go under `Models/dsh-media-tools`. The shared DSH model downloader uses the same layout. Set `DSH_MEDIA_CONFIG` to choose a different settings file or pass `--models-only` to save the weights and bindings independently of runtime setup. The command prints its verified paths as JSON.
+It downloads missing files, verifies their pinned hashes, saves both model bindings, and configures the private audio decoder and Audio Flamingo Next captioner runtime. The weights go under `Models/dsh-media-tools`. The shared DSH model downloader uses the same layout. Set `DSH_MEDIA_CONFIG` to choose a different settings file or pass `--models-only` to save the weights and bindings independently of runtime setup. The command prints its verified paths as JSON.
 
-Open **Settings → Media Tools**, choose the parent folder containing your model assets and select **Scan folder and subfolders**. Review and save detected Whisper and Qwen3 Omni selections. **Download models from Hugging Face** offers both pinned sets and lets you use them after verification. The runtime panel shows which processing features are available. For native temporal video or Omni inference, also provision the standalone backend in the [backend guide](docs/standalone-backends.md).
+Open **Settings → Media Tools**, choose the parent folder containing your model assets and select **Scan folder and subfolders**. Review and save detected Whisper and Audio Flamingo Next selections. **Download models from Hugging Face** offers both pinned sets and lets you use them after verification. The runtime panel shows which processing features are available.
 
 ## Install in DSH
 
@@ -34,16 +34,17 @@ git clone https://github.com/averyjohnkucan-arch/dsh-media-tools.git
 cd dsh-media-tools
 npm ci
 node src/install.mjs --setup-python \
-  --include-backends --local-ai '/path/to/Local AI version 2'
+  --include-backends --af-next-model /path/to/audio-flamingo-next-captioner-hf \
+  --whisper-model /path/to/whisper-small
 ```
 
-This installs both skills into `~/.agents/skills`, copies the runtime into a versioned directory under `~/.local/share/dsh-media-tools`, and configures `~/.config/dsh-media/config.json`. It uses V2 **once as an import source**, copies native executables into its own cache, and reuses the model store. The old V2 application and inference companion can stay stopped. On Linux, an available standalone Python distribution is also imported into package-owned storage when no `--python` is specified. Moving the plugin checkout does not break the installed skills.
+This installs both skills into `~/.agents/skills`, copies the runtime into a versioned directory under `~/.local/share/dsh-media-tools`, and configures `~/.config/dsh-media/config.json`. Moving the plugin checkout does not break the installed skills.
 
-FFmpeg and FFprobe binaries install automatically through pinned npm dependencies. Python 3.12 with venv/pip and an NVIDIA driver are host prerequisites. Setup installs the CUDA user-space runtime libraries. The native executable bundle currently targets Linux x64/CUDA 13; Windows/macOS GPU execution is not qualified. CPU tools use the platform FFmpeg dependencies where available.
+FFmpeg and FFprobe binaries install automatically through pinned npm dependencies. Python 3.12 with venv/pip, PyTorch (CUDA 13), `transformers` (`MusicFlamingoForConditionalGeneration`), and an NVIDIA GPU (`>= 16.5 GiB` free VRAM) are host prerequisites for GPU Audio Flamingo Next captioning. CPU tools (`analyze_audio`, `transcribe_audio`, `convert_*`, `edit_audio`, `run_ffmpeg`) run on CPU with the platform FFmpeg dependencies.
 
-For a fresh machine with separately selected models, replace `--local-ai` with `--backend-config /path/to/backend-models.json`. Setup downloads and SHA256-verifies this repo's versioned native runtime asset. Model weights are large and remain separate: Omni plus its projector is about 21 GB; native video may need considerably more. See [standalone backend setup](docs/standalone-backends.md).
+Model weights remain separate: NVIDIA Audio Flamingo Next Captioner (BF16) is ~15.4 GiB and Whisper Small (CTranslate2 int8) is ~463 MiB.
 
-For CPU tools only, omit `--include-backends` and `--local-ai`; configure `--whisper-model /path/to/faster-whisper-model` for speech. Existing unowned or locally edited skills are preserved; upgrades stop before replacing them. Previous runtime releases remain for rollback. `node src/install.mjs --uninstall` removes only owned, unchanged skills and preserves models, config and workspace outputs.
+For CPU tools only, omit `--include-backends` and `--af-next-model`; configure `--whisper-model /path/to/faster-whisper-model` for speech. Existing unowned or locally edited skills are preserved; upgrades stop before replacing them. Previous runtime releases remain for rollback. `node src/install.mjs --uninstall` removes only owned, unchanged skills and preserves models, config and workspace outputs.
 
 ## DSH
 
@@ -84,9 +85,9 @@ node src/cli.mjs analyze_video --workspace /path/to/workspace \
 
 CLI/MCP paths are relative to the explicitly authorized workspace. DSH can use the latest single media upload or an attachment ID. Outputs are unique `.dsh-media` directories; originals stay unchanged. See [conversion recipes](docs/conversion.md).
 
-**Video watching modes (`analyze_video`) & interleaved audio (`listen_audio`):** Both video paths sample at **`2 fps`** by default, break longer videos cleanly into consecutive `2 fps` chunks (`chunking.has_more` and `chunking.next_start_seconds`), and **automatically run `listen_audio`** (NVIDIA Audio Flamingo Next Captioner in 30s windows + CPU Whisper speech) interleaved with every audio-bearing video chunk (`include_audio: true` by default). In **Universal** mode, timestamped audio captions + Whisper speech are interleaved directly before each contact sheet image block; in **Native** mode, the chronological audio-caption + speech timeline is attached alongside the native video `FileBlock`. Standalone `listen_audio` uses the same Audio Flamingo Next Captioner (with Qwen3-Omni supported as a configurable fallback), while `transcribe_audio` stays strictly CPU Whisper-only (zero GPU usage). Explicit `mode: "native"` and `mode: "universal"` overrides (and a default selector in **Settings → Media Tools**) allow apples-to-apples A/B benchmarking.
+**Video watching modes (`analyze_video`) & parallel interleaved audio (`listen_audio`):** Both video paths sample at **`2 fps`** by default, break longer videos cleanly into consecutive `2 fps` chunks (`chunking.has_more` and `chunking.next_start_seconds`), and **automatically run `listen_audio`** — executing **NVIDIA Audio Flamingo Next Captioner (GPU, BF16, 30s windows)** and **CPU Whisper (`int8`)** **simultaneously in parallel** — interleaved with every audio-bearing video chunk (`include_audio: true` by default). In **Universal** mode, timestamped audio captions + Whisper speech are interleaved directly before each contact sheet image block; in **Native** mode, the chronological audio-caption + speech timeline is attached alongside the native video `FileBlock`. Standalone `listen_audio` uses the same parallel Audio Flamingo Next + CPU Whisper pipeline, while `transcribe_audio` stays strictly CPU Whisper-only (zero GPU usage). Explicit `mode: "native"` and `mode: "universal"` overrides (and a default selector in **Settings → Media Tools**) allow apples-to-apples A/B benchmarking.
 
-Numerical audio segments are at most 120 seconds and 25 million channel-samples. Input size is at most 2 GiB. CPU transcription and conversions/edits are bounded to two hours; conversions default to the first 30 seconds. Numerical levels are dBFS, not calibrated SPL. Whisper likelihoods are not correctness percentages. Omni captions can hallucinate; compare descriptions with measured evidence.
+Numerical audio segments are at most 120 seconds and 25 million channel-samples. Input size is at most 2 GiB. CPU transcription and conversions/edits are bounded to two hours; conversions default to the first 30 seconds. Numerical levels are dBFS, not calibrated SPL. Whisper likelihoods are not correctness percentages. Generative audio captions can hallucinate; compare descriptions with measured evidence.
 
 ## Development and provenance
 
@@ -96,4 +97,4 @@ The portable CPU runner enforces path checks, not an OS sandbox. The included Li
 
 ## Recommended models and exact identities
 
-Run `npm run models -- list` to inspect the configured Omni, Whisper and native-video model identities and exact hashes/revisions. To fetch a complete pinned set, run `npm run models -- download omni-captioner /absolute/model/storage` or use `whisper-small`. The command resumes partial files, verifies content, prints progress and writes `download-receipt.json`. Configure the resulting paths using the standalone backend setup instructions above. Model download does not launch inference or change private settings. Native video additionally requires a compatible complete checkpoint, projector and prepared runtime pack; a projector alone is insufficient.
+Run `npm run models -- list` to inspect the configured Audio Flamingo Next and Whisper model identities and exact hashes/revisions. To fetch a complete pinned set, run `npm run models -- download audio-flamingo-next /absolute/model/storage` or `whisper-small`. The command resumes partial files, verifies content, prints progress and writes `download-receipt.json`. Model download does not launch inference or change private settings.

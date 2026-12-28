@@ -2,36 +2,89 @@
   "version": 1,
   "models": [
     {
-      "id": "omni-captioner",
-      "name": "Qwen3 Omni 30B A3B Captioner \u00b7 Q4_K_M",
+      "id": "audio-flamingo-next",
+      "name": "NVIDIA Audio Flamingo Next Captioner \u00b7 BF16",
       "recommended": true,
       "files": [
         {
-          "repo": "presencesw/Qwen3-Omni-30B-A3B-Captioner-GGUF",
-          "revision": "99db9183f4063d8664eb2124f3a1a26590a4ac94",
-          "file": "Qwen3-Omni-30B-A3B-Captioner-Q4_K_M.gguf",
-          "sha256": "f6b443caefee34c82edc51278bbd410ad58146baf6fca53d09035322300034cf",
-          "size": 18557053312,
-          "name": "Qwen3-Omni-30B-A3B-Captioner-Q4_K_M.gguf",
-          "role": "omni_model",
-          "target": "Qwen3-Omni-30B-A3B-Captioner-Q4_K_M.gguf",
+          "name": "chat_template.jinja",
+          "target": "chat_template.jinja",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "chat_template.jinja",
+          "size": 1109,
           "downloadable": true,
-          "evidence": "Existing local download/hash receipt"
+          "gitBlob": "b843644ea9d048be46f49142254cee5f8c5286ae"
         },
         {
-          "repo": "presencesw/Qwen3-Omni-30B-A3B-Captioner-GGUF",
-          "revision": "99db9183f4063d8664eb2124f3a1a26590a4ac94",
-          "file": "mmproj-Qwen3-Omni-30B-A3B-Captioner-BF16.gguf",
-          "sha256": "81d4d92662eb7f387f09b0a6679e945bf61dd0f2ef5ab8d36be6cc9580bb6252",
-          "size": 2207465728,
-          "name": "mmproj-Qwen3-Omni-30B-A3B-Captioner-BF16.gguf",
-          "role": "omni_projector",
-          "target": "mmproj-Qwen3-Omni-30B-A3B-Captioner-BF16.gguf",
+          "name": "config.json",
+          "target": "config.json",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "config.json",
+          "size": 2391,
           "downloadable": true,
-          "evidence": "Existing local download/hash receipt"
+          "gitBlob": "69d99329e268ff3173c2f2588eff7c7c8ad21273"
+        },
+        {
+          "name": "generation_config.json",
+          "target": "generation_config.json",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "generation_config.json",
+          "size": 147,
+          "downloadable": true,
+          "gitBlob": "690b1bff951f4059021183a65219fa4e50bf89b0"
+        },
+        {
+          "name": "model.safetensors",
+          "target": "model.safetensors",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "model.safetensors",
+          "size": 16534531504,
+          "downloadable": true,
+          "sha256": "f1a0bb8e491f95c765559b435b8d091b5ad0055a16a93898bb4f5db0ffa3fb5e"
+        },
+        {
+          "name": "processor_config.json",
+          "target": "processor_config.json",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "processor_config.json",
+          "size": 544,
+          "downloadable": true,
+          "gitBlob": "82c338aa12c2e1467bc703b8eeb09cad47b11ac6"
+        },
+        {
+          "name": "tokenizer.json",
+          "target": "tokenizer.json",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "tokenizer.json",
+          "size": 11423197,
+          "downloadable": true,
+          "sha256": "a64cc913679c6eaf01ba137504e15a55d174d590944fe06f7b3899b2ae82de31"
+        },
+        {
+          "name": "tokenizer_config.json",
+          "target": "tokenizer_config.json",
+          "role": "af_next_model",
+          "repo": "nvidia/audio-flamingo-next-captioner-hf",
+          "revision": "62aa63a66927f04f8308620f8e4b65696d3ea0a6",
+          "file": "tokenizer_config.json",
+          "size": 510,
+          "downloadable": true,
+          "gitBlob": "1e9d30c3cee18cbee40b51aa4d3bc3cd22865b96"
         }
       ],
-      "notes": "For fallible listening descriptions; configure standalone backends after download."
+      "notes": "NVIDIA Audio Flamingo Next Captioner (BF16) for timestamped sound/music/SFX descriptions and automatic interleaved analyze_video audio captions."
     },
     {
       "id": "whisper-small",
@@ -84,32 +137,6 @@
         }
       ],
       "notes": "Download the complete pinned CTranslate2 snapshot, then set whisperModel to the resulting directory in backend configuration."
-    },
-    {
-      "id": "native-flash-video",
-      "name": "Qwen3.8 Flash Next \u00b7 Atomic Q5 native temporal video",
-      "recommended": true,
-      "files": [
-        {
-          "name": "Qwen3.8-Flash-Next-AD-5.00bpw-Q5_K_M-M64-00001-of-00033.gguf",
-          "target": "required-main-model.gguf",
-          "role": "nativeSource",
-          "downloadable": false,
-          "evidence": "Saved source path is missing; choose a complete supported model before native video analysis."
-        },
-        {
-          "repo": "AtomicChat/Qwen3.8-Flash-Next-GGUF",
-          "revision": "1c1f33abc8e835db3215390e8e14c6cc726f5843",
-          "file": "mmproj-Qwen3.8-Flash-Next-F16.gguf",
-          "sha256": "0e61454a76dd154a10aaa8fb1ada32615f55a13e4171014dacd06913e4aa6889",
-          "name": "mmproj-Qwen3.8-Flash-Next-F16.gguf",
-          "target": "mmproj-Qwen3.8-Flash-Next-F16.gguf",
-          "role": "nativeSource",
-          "size": 904003840,
-          "downloadable": true
-        }
-      ],
-      "notes": "The saved native-video configuration points to a missing main Atomic Q5 GGUF/runtime pack. Select a complete current native-video model in backend configuration. The projector alone is insufficient."
     }
   ]
 }

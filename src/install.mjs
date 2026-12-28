@@ -8,9 +8,9 @@ import {createHash} from 'node:crypto';
 import {run} from './process.mjs';
 import {importPortablePython} from './python-runtime.mjs';
 import {configPath} from './config.mjs';
-const {values} = parseArgs({options:{help:{type:'boolean'},uninstall:{type:'boolean'},prefix:{type:'string'},'runtime-prefix':{type:'string'},'setup-python':{type:'boolean'},'include-backends':{type:'boolean'},'backend-config':{type:'string'},python:{type:'string'},'whisper-model':{type:'string'},'local-ai':{type:'string'},'skip-npm':{type:'boolean'}}});
+const {values} = parseArgs({options:{help:{type:'boolean'},uninstall:{type:'boolean'},prefix:{type:'string'},'runtime-prefix':{type:'string'},'setup-python':{type:'boolean'},'include-backends':{type:'boolean'},'af-next-model':{type:'string'},'captioner-python':{type:'string'},python:{type:'string'},'whisper-model':{type:'string'},'skip-npm':{type:'boolean'}}});
 if (values.help) {
- console.log('node src/install.mjs [--setup-python] [--python python3] [--whisper-model PATH] [--local-ai ROOT]\n  --prefix PATH          Skill destination (default ~/.agents/skills)\n  --runtime-prefix PATH  Runtime releases (default ~/.local/share/dsh-media-tools)\n  --uninstall            Remove only unchanged skills owned by this installer; preserve config and runtime\n  --skip-npm             Offline install for CLI-only use; MCP dependencies must be supplied separately');
+ console.log('node src/install.mjs [--setup-python] [--python python3] [--whisper-model PATH] [--af-next-model PATH] [--captioner-python PATH]\n  --prefix PATH          Skill destination (default ~/.agents/skills)\n  --runtime-prefix PATH  Runtime releases (default ~/.local/share/dsh-media-tools)\n  --include-backends     Configure Audio Flamingo Next + Whisper backend via setup-backends.mjs\n  --uninstall            Remove only unchanged skills owned by this installer; preserve config and runtime\n  --skip-npm             Offline install for CLI-only use; MCP dependencies must be supplied separately');
 } else {
  const source = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
  const prefix = path.resolve(values.prefix || path.join(os.homedir(),'.agents','skills'));
@@ -51,28 +51,20 @@ if (values.help) {
   let settings = {};
   try { settings = JSON.parse(await fs.readFile(configPath(),'utf8')); } catch(e) { if(e.code !== 'ENOENT') throw e; }
   if (values['setup-python']) {
-   let bootstrapPython=values.python||'python3';
-   if(values['local-ai']&&!values.python&&process.platform==='linux'){
-    const imported=path.join(path.resolve(values['local-ai']),'runtime','python');
-    const portable=path.join(runtimePrefix,'python-standalone');
-    try{
-     await fs.access(path.join(imported,'bin','python3'));
-     bootstrapPython=await importPortablePython(imported,portable);
-    }catch(e){if(e.code!=='ENOENT')throw e;}
-   }
+   const bootstrapPython = values.python || 'python3';
    await run(bootstrapPython,['-m','venv',path.join(release,'.venv')],{timeout:120000});
    settings.python = path.join(release,'.venv',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
    await run(settings.python,['-m','pip','install','-r',path.join(release,'requirements.txt')],{timeout:600000});
   } else if (values.python) settings.python = values.python;
   if (values['whisper-model']) settings.whisperModel = path.resolve(values['whisper-model']);
-  if (values['local-ai']) settings.localAIV2Root = path.resolve(values['local-ai']);
   await fs.mkdir(path.dirname(configPath()),{recursive:true});
   await fs.writeFile(configPath(),JSON.stringify(settings,null,2)+'\n',{mode:0o600});
-  if(values['include-backends']||values['local-ai']||values['backend-config']) {
-   const args=[path.join(release,'src/setup-backends.mjs')];
-   if(values['local-ai'])args.push('--import-v2',values['local-ai']);
-   else if(values['backend-config'])args.push('--backend-config',values['backend-config']);
-   else throw Error('Backend setup needs --local-ai for one-time import or --backend-config with selected model paths.');
+  if(values['include-backends']||values['af-next-model']) {
+   if(!values['af-next-model'] || !values['whisper-model']) {
+    throw Error('Backend setup requires --af-next-model PATH and --whisper-model PATH.');
+   }
+   const args=[path.join(release,'src/setup-backends.mjs'), '--af-next-model', values['af-next-model'], '--whisper-model', values['whisper-model']];
+   if(values['captioner-python']) args.push('--captioner-python', values['captioner-python']);
    await run(process.execPath,args,{timeout:900000});
   }
   for (const name of names) {
