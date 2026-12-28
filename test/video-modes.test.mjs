@@ -511,3 +511,111 @@ test('native mode chunks longer videos at 2 fps with timestamp_offset instead of
     await ctx.fiber.dispose();
   }
 });
+
+// Mock listen_audio command backend for testing automatic interleaved audio captions in analyze_video (100% CPU).
+const mockListenScript = path.join(workspace, 'mock-listen.mjs');
+await fs.writeFile(mockListenScript, `
+let raw = '';
+for await (const chunk of process.stdin) raw += chunk;
+const req = JSON.parse(raw);
+const start = req.start_seconds ?? 0;
+const dur = req.duration_seconds ?? 3;
+const out = {
+  duration_seconds: 3,
+  captioner_engine: 'af-next',
+  models: { speech: 'faster-whisper-small-cpu-int8', sound: 'Audio-Flamingo-Next-Captioner-BF16' },
+  sound_events: [
+    { start_seconds: start, end_seconds: start + Math.min(1.5, dur), caption: 'A clear 440Hz electronic test tone rings out.' },
+    { start_seconds: start + 1.5, end_seconds: start + dur, caption: 'Sustained steady hum continues.' },
+  ],
+  speech: [
+    { start: start + 0.5, end: start + 1.4, text: 'Test audio check.' },
+  ],
+  text: 'Mock AF-Next audio captions',
+  seconds: 0.12,
+};
+process.stdout.write(JSON.stringify(out));
+`);
+
+test('analyze_video automatically runs listen_audio and interleaves audio captions before each image in universal mode', async () => {
+  const {ctx, agent} = makeEnv({model: 'deepseek', basaltCaps: BASALT_CAPS});
+  try {
+    await ctx.plugin(video, {
+      ...cfg,
+      backends: {listen_audio: {command: process.execPath, args: [mockListenScript]}},
+    });
+    const res = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {source_path: 'sample.mp4', question: 'What happens visually and audibly?', mode: 'universal'},
+      agent,
+      callId: 'call_interleaved_uni',
+      signal: new AbortController().signal,
+    });
+    assert.equal(res.isError, false, JSON.stringify(res));
+    const r = res.value.result;
+    assert.equal(r.audio.status, 'listen-audio+whisper');
+    assert.equal(r.audio.caption_status, 'ok');
+    assert.equal(r.audio.captioner_engine, 'af-next');
+    assert.equal(r.audio.sound_events.length, 2);
+    assert.equal(r.audio.transcript.length, 1);
+    assert.ok(r.audio.interleaved_timeline.length === res.value.images.length);
+
+    // Verify rendered content interleaves a text block directly before each image block
+    const imgIndices = res.content.map((b, i) => (b.type === 'image' ? i : -1)).filter((i) => i >= 0);
+    assert.ok(imgIndices.length >= 2);
+    for (const idx of imgIndices) {
+      assert.equal(res.content[idx - 1]?.type, 'text', `expected interleaved audio text directly before image at index ${idx}`);
+      assert.match(res.content[idx - 1].text, /Audio:/);
+    }
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});
+
+test('analyze_video automatically attaches chronological listen_audio timeline in native mode while preserving dsh-basalt handoff', async () => {
+  const {ctx, agent, attachmentStore} = makeEnv({model: 'glimmer', basaltCaps: BASALT_CAPS});
+  try {
+    await ctx.plugin(video, {
+      ...cfg,
+      backends: {listen_audio: {command: process.execPath, args: [mockListenScript]}},
+    });
+    const res = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {source_path: 'sample.mp4', question: 'What happens visually and audibly?', mode: 'native'},
+      agent,
+      callId: 'call_interleaved_nat',
+      signal: new AbortController().signal,
+    });
+    assert.equal(res.isError, false, JSON.stringify(res));
+    const r = res.value.result;
+    assert.equal(r.audio.status, 'listen-audio+whisper');
+    assert.equal(r.audio.sound_events.length, 2);
+    assert.ok(r.audio.interleaved_timeline.length >= 1);
+
+    const timelineBlock = res.content.find((b) => b.type === 'text' && b.text.includes('TIMELINE AUDIO CAPTIONS & SPEECH'));
+    assert.ok(timelineBlock, 'native mode must render TIMELINE AUDIO CAPTIONS & SPEECH block');
+    assert.match(timelineBlock.text, /440Hz electronic test tone/);
+    assert.match(timelineBlock.text, /Test audio check/);
+
+    // Verify dsh-basalt native video handoff still succeeds cleanly
+    const extracted = await extractToolNativeVideos(
+      [{role: 'tool', toolCallId: 'call_interleaved_nat', content: res.content}],
+      attachmentStore,
+      {maxFramesCap: 600},
+    );
+    assert.equal(extracted.size, 1);
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});
+
+test('transcribe_audio remains strictly CPU Whisper-only and refuses when whisperModel is unset', async () => {
+  const {execute} = await import('../src/core.mjs');
+  await assert.rejects(
+    () => execute('transcribe_audio', {source_path: 'sample.mp4'}, {
+      workspace,
+      config: {...cfg, whisperModel: undefined, backends: {listen_audio: {command: process.execPath, args: [mockListenScript]}}},
+    }),
+    /CPU Whisper-only/i,
+  );
+});

@@ -3,7 +3,7 @@ name: dsh-audio
 description: Listen to or transcribe recordings, edit audio, measure frequencies and digital levels, and produce waveform, FFT, spectrogram and waterfall plots using the dsh-media local tools.
 ---
 
-Use the registered audio tools when available: `listen_audio` for speech plus sound/music descriptions, `transcribe_audio` for timestamped speech, `analyze_audio` for measured signal properties, `edit_audio` to create edited WAV copies, and `convert_audio` to convert recordings or extract video audio (wav/flac/mp3/m4a/ogg).
+Use the registered audio tools when available: `listen_audio` for GPU timestamped sound/music/SFX descriptions (Audio Flamingo Next Captioner by default, or Qwen3-Omni fallback) plus aligned CPU Whisper speech, `transcribe_audio` for pure CPU Whisper speech-only transcription (zero GPU usage), `analyze_audio` for measured signal properties, `edit_audio` to create edited WAV copies, and `convert_audio` to convert recordings or extract video audio (wav/flac/mp3/m4a/ogg).
 
 If tools are absent, run the installed helper beside this skill:
 

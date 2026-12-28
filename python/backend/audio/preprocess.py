@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).parent
 WORKSPACE=Path(os.environ['PROD_WORKSPACE']).resolve(strict=True)
 JOB=Path(os.environ['PROD_MEDIA_JOB']).resolve(strict=True)
-POLICY=['-protocol_whitelist','file,pipe','-format_whitelist','wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff,asf,ape,ac3,eac3,opus,amr']
+POLICY=['-protocol_whitelist','file,pipe','-format_whitelist','wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff,asf,ape,ac3,eac3,opus,amr,avi,mpeg,mpegts,flv,mxf']
 def run(tool,args,timeout=120):
  tool=os.environ.get('DSH_MEDIA_'+tool.upper(),tool)
  result=subprocess.run([tool,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)

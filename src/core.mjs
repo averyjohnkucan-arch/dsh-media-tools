@@ -129,7 +129,10 @@ export async function execute(operation, args, {workspace, sessionId = 'cli', si
       await call(config.ffmpeg, ['-nostdin','-v','error','-n','-protocol_whitelist','file,pipe','-i',source,'-ss',String(start),'-t',String(duration),...options,path.join(output,'converted.'+format)], {timeout:600000});
       result = {text:'Saved converted media as a new file.',format,start_seconds:start,requested_duration_seconds:duration};
       artifacts.push({path:relative('converted.'+format),mimeType: audio ? (format === 'wav' ? 'audio/wav' : 'audio/'+format) : (format === 'gif' ? 'image/gif' : 'video/'+format)});
-    } else if (operation === 'transcribe_audio' && config.whisperModel) {
+    } else if (operation === 'transcribe_audio') {
+      if (!config.whisperModel) {
+        throw Error('transcribe_audio is CPU Whisper-only: configure whisperModel in Settings → Media Tools (or ~/.config/dsh-media/config.json).');
+      }
       const extra = args.language ? ['--language', args.language] : [];
       result = JSON.parse(await call(config.python, ['-B', python('transcribe.py'), source, output, '--model', config.whisperModel, '--ffmpeg', config.ffmpeg, ...extra], {timeout: 14400000}));
       artifacts.push({path: relative('transcript.json'), mimeType: 'application/json'});
@@ -144,8 +147,8 @@ export async function execute(operation, args, {workspace, sessionId = 'cli', si
         args.use_legacy_backend === true ||
         (!videoContext?.inDsh &&
           args.mode === undefined &&
-          !config.videoAnalysisMode &&
-          Boolean(config.backend?.native || config.localAIV2Root || config.backends?.analyze_video));
+          (Boolean(config.backends?.analyze_video) ||
+            (!config.videoAnalysisMode && Boolean(config.backend?.native || config.localAIV2Root))));
       if (useLegacyBackend) {
         const request = {schema: 1, operation, source, workspace, output, sessionId, question: args.question};
         if (config.backend && !config.backend.native) {
@@ -162,24 +165,34 @@ export async function execute(operation, args, {workspace, sessionId = 'cli', si
         const videoOut = selected === 'native'
           ? await prepareNativeVideoInput({
               source, workspace, outputDir: output, args,
-              capabilities: videoContext?.capabilities, config, signal, requestedMode,
+              capabilities: videoContext?.capabilities, config, signal, requestedMode, sessionId,
             })
           : await runUniversalVideo({
               source, workspace, outputDir: output, args,
-              capabilities: videoContext?.capabilities, config, signal, requestedMode,
+              capabilities: videoContext?.capabilities, config, signal, requestedMode, sessionId,
             });
         result = videoOut.result;
         artifacts.push(...videoOut.artifacts);
+        if (videoOut.nativeAudioTimelineText) {
+          result._native_audio_timeline_text = videoOut.nativeAudioTimelineText;
+        }
       }
     } else {
-      const request = {schema: 1, operation, source, workspace, output, sessionId, question: args.question};
+      const request = {
+        schema: 1, operation, source, workspace, output, sessionId, question: args.question,
+        ...(args.start_seconds !== undefined ? {start_seconds: finite(args.start_seconds, 0, 864000, 'start_seconds')} : {}),
+        ...(args.duration_seconds !== undefined ? {duration_seconds: finite(args.duration_seconds, 0.05, 14400, 'duration_seconds')} : {}),
+        ...(args.language ? {language: args.language} : {}),
+      };
       result = config.backend ? await bundledBackend(request, config, signal) : config.localAIV2Root ? await localV2(request, config, signal) : await commandBackend(request, config, signal);
     }
     signal?.throwIfAborted();
+    const nativeAudioTimelineText = result?._native_audio_timeline_text || null;
+    if (result && '_native_audio_timeline_text' in result) delete result._native_audio_timeline_text;
     await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n', {flag: 'wx'});
     artifacts.push({path: relative('result.json'), mimeType: 'application/json'});
     const display_markdown = artifacts.filter(a => a.mimeType.startsWith('image/') || a.mimeType.startsWith('audio/')).map(a => `![${path.basename(a.path)}](${path.join(workspace, a.path)})`);
-    return {operation, result, artifacts, display_markdown};
+    return {operation, result, artifacts, display_markdown, ...(nativeAudioTimelineText ? {native_audio_timeline_text: nativeAudioTimelineText} : {})};
   } catch (e) { await fs.rm(output, {recursive: true, force: true}); throw e; }
 }
 export async function doctor(overrides) {
@@ -193,11 +206,18 @@ export async function doctor(overrides) {
   if (config.whisperModel) {
     try { await fs.access(path.join(config.whisperModel, 'model.bin')); await run(config.python, ['-c','import faster_whisper'], {timeout:30000}); checks.whisper = {ok:true}; }
     catch(e) { checks.whisper = {ok:false,error:e.message}; }
-  } else checks.whisper = {ok:false,error:'Set whisperModel to a local faster-whisper model directory, or configure a transcription backend'};
+  } else checks.whisper = {ok:false,error:'Set whisperModel to a local faster-whisper model directory (transcribe_audio is CPU Whisper-only)'};
   let local;
   if(config.backend){
-    try { for(const key of ['llama_server','omni_model','omni_projector','whisper_model'])await fs.access(config.backend[key]); local={configured:true,ok:true,mode:'bundled-on-demand',requiresV2Service:false,requires_live_qualification:true}; }
-    catch(e){local={configured:true,ok:false,mode:'bundled-on-demand',error:e.message};}
+    const engine = config.backend.captioner_engine || (config.backend.af_next_model ? 'af-next' : 'qwen3-omni');
+    const requiredKeys = engine === 'af-next'
+      ? ['af_next_model', 'whisper_model', ...(config.backend.captioner_python ? ['captioner_python'] : [])]
+      : ['llama_server', 'omni_model', 'omni_projector', 'whisper_model'];
+    try {
+      for(const key of requiredKeys) await fs.access(config.backend[key]);
+      local={configured:true,ok:true,engine,mode:'bundled-on-demand',requiresV2Service:false,requires_live_qualification:true};
+    }
+    catch(e){local={configured:true,ok:false,engine,mode:'bundled-on-demand',error:e.message};}
   }
   if (!config.backend && config.localAIV2Root) {
     try {
