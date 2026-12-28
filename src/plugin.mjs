@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
 import {withMediaLease} from './scheduler.mjs';
 import {loadConfig} from './config.mjs';
 import path from 'node:path';
@@ -6,6 +7,22 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 import {execute} from './core.mjs';
 import {definitions, guides} from './definitions.mjs';
 import {safeDirectory, selectAttachment} from './files.mjs';
+import {resolveActiveModel, resolveVideoCapabilities} from './video-capabilities.mjs';
+
+const STREAM_SAVE_THRESHOLD = 16 * 1024 * 1024;
+async function saveAttachmentFile(attachments, absPath, name, signal) {
+  const info = await fs.stat(absPath);
+  if (info.size > STREAM_SAVE_THRESHOLD && typeof attachments.saveFileStream === 'function') {
+    const stream = createReadStream(absPath);
+    try {
+      return await attachments.saveFileStream({stream, name, signal});
+    } catch {
+      stream.destroy();
+    }
+  }
+  const data = await fs.readFile(absPath);
+  return attachments.saveFile({data, name});
+}
 export function installPlugin(ctx, kind, config = {}) {
   const shutdown = new AbortController();
   // Cordis disposes registrations and prompt sections with this plugin scope.
@@ -47,20 +64,52 @@ export function installPlugin(ctx, kind, config = {}) {
           }
           const resolved=await loadConfig(config);
           const scheduler=ctx.get('modelScheduler');
-          const gpuOperation=['listen_audio','analyze_video'].includes(definition.name)&&resolved.backend;
+          let videoContext;
+          if (definition.name === 'analyze_video') {
+            const activeModel = resolveActiveModel(exec);
+            const capabilities = await resolveVideoCapabilities(ctx, activeModel, signal);
+            videoContext = {inDsh: true, activeModel, capabilities};
+          }
+          const gpuOperation = definition.name === 'listen_audio' && resolved.backend;
           const pending=withMediaLease(scheduler,gpuOperation?resolved.backend:null,signal,
-            ownedSignal=>execute(definition.name,input,{workspace,sessionId:String(exec.agent.session.id),signal:ownedSignal,config}));
+            ownedSignal=>execute(definition.name,input,{workspace,sessionId:String(exec.agent.session.id),signal:ownedSignal,config,videoContext}));
           active.add(pending);
           let reply;
           try { reply=await pending; } finally { active.delete(pending); }
           const images = [], files = [];
+          const emitInlineImages = !(reply.result?.mode === 'universal-frames-audio' && videoContext?.capabilities?.hasImageVision === false);
+          let resultArtifact = null;
           for (const artifact of reply.artifacts) {
             signal.throwIfAborted();
-            const data = await fs.readFile(path.join(workspace, artifact.path));
-            if (artifact.mimeType.startsWith('image/')) images.push(await ctx.attachments.saveImage({data,mediaType:artifact.mimeType,name:path.basename(artifact.path)}));
-            else files.push(await ctx.attachments.saveFile({data,name:path.basename(artifact.path)}));
+            const absPath = path.join(workspace, artifact.path);
+            if (path.basename(artifact.path) === 'result.json') {
+              resultArtifact = artifact;
+              continue;
+            }
+            if (artifact.mimeType.startsWith('image/')) {
+              if (emitInlineImages) {
+                const data = await fs.readFile(absPath);
+                images.push(await ctx.attachments.saveImage({data,mediaType:artifact.mimeType,name:path.basename(artifact.path)}));
+              }
+            } else {
+              const saved = await saveAttachmentFile(ctx.attachments, absPath, path.basename(artifact.path), signal);
+              files.push(saved);
+              if (artifact.role === 'native_video_clip' && reply.result?.native_video) {
+                reply.result.native_video.attachment_id = saved.attachmentId;
+              }
+            }
           }
-          return {...reply,images,files};
+          if (resultArtifact) {
+            signal.throwIfAborted();
+            const resultAbs = path.join(workspace, resultArtifact.path);
+            if (reply.result?.native_video?.attachment_id) {
+              await fs.writeFile(resultAbs, JSON.stringify(reply.result, null, 2) + '\n');
+            }
+            const data = await fs.readFile(resultAbs);
+            files.push(await ctx.attachments.saveFile({data, name: path.basename(resultArtifact.path)}));
+          }
+          const cleanArtifacts = reply.artifacts.map(({path: p, mimeType}) => ({path: p, mimeType}));
+          return {...reply, artifacts: cleanArtifacts, images, files};
         } finally { if (staging) await fs.rm(staging,{recursive:true,force:true}); }
       }
     }));

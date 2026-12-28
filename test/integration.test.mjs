@@ -34,15 +34,15 @@ test('real Cordis plugins register, emit inline images, disable separately and r
  const ctx=context();
  try{
   const a=await ctx.plugin(audio,cfg); const v=await ctx.plugin(video,cfg);
-  assert.equal(ctx.tools.schemas().length,8);
+  assert.equal(ctx.tools.schemas().length,9);
   const agent={id:'fixture',session:{id:'fixture',header:{cwd:workspace},snapshotEvents:()=>[{type:'user/message',data:{type:'file',attachment:{attachmentId:'sha256:tone',name:'tone.wav'}}}]}};
   agent.ctx=createScope(ctx,agent).ctx;
   const result=await executeOne(ctx, {name:'analyze_audio',arguments:{duration_seconds:0.5},agent,callId:'plot',signal:new AbortController().signal});
   assert(!result.isError,JSON.stringify(result));assert.equal(result.value.images.length,2);
   assert.equal(result.content.filter(x=>x.type==='image').length,2);
   await a.dispose();
-  assert.deepEqual(ctx.tools.schemas().map(t=>t.name).sort(),['analyze_video','convert_video','probe_video']);
-  await ctx.plugin(audio,cfg); assert.equal(ctx.tools.schemas().length,8);
+  assert.deepEqual(ctx.tools.schemas().map(t=>t.name).sort(),['analyze_video','convert_video','probe_video','run_ffmpeg']);
+  await ctx.plugin(audio,cfg); assert.equal(ctx.tools.schemas().length,9);
   await v.dispose(); assert.equal(ctx.tools.schemas().length,5);
  }finally{await ctx.fiber.dispose();}
 });
@@ -57,11 +57,11 @@ test('plugin disposal cancels its active tool call',async()=>{
   const r=await pending; assert(r.isError);assert.match(JSON.stringify(r),/disabled|abort|cancel/i);
  }finally{await ctx.fiber.dispose();}
 });
-test('official MCP SDK discovers eight tools and returns real plot image blocks',async()=>{
+test('official MCP SDK discovers nine tools and returns real plot image blocks',async()=>{
  const client=new Client({name:'integration-test',version:'1.0.0'});
  const transport=new StdioClientTransport({command:process.execPath,args:[path.join(root,'src/mcp.mjs'),'--workspace',workspace],env:{...process.env,DSH_MEDIA_PYTHON:cfg.python}});
  try{
-  await client.connect(transport); assert.equal((await client.listTools()).tools.length,8);
+  await client.connect(transport); assert.equal((await client.listTools()).tools.length,9);
   const r=await client.callTool({name:'analyze_audio',arguments:{source_path:'tone.wav',duration_seconds:0.5}});
   assert(!r.isError,JSON.stringify(r));assert.equal(r.content.filter(x=>x.type==='image').length,2);
   const bad=await client.callTool({name:'analyze_audio',arguments:{source_path:'../elsewhere.wav'}});assert(bad.isError);

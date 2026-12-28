@@ -7,6 +7,8 @@ import {sourceFile, safeDirectory, resolveWorkspaceOutput, mimeTypeForPath} from
 import {commandBackend} from './adapters/command.mjs';
 import {bundledBackend} from './adapters/bundled.mjs';
 import {localV2} from './adapters/local-v2.mjs';
+import {selectVideoAnalysisMode} from './video-capabilities.mjs';
+import {prepareNativeVideoInput, runUniversalVideo} from './video-analysis.mjs';
 const python = file => fileURLToPath(new URL('../python/' + file, import.meta.url));
 export const operations = ['analyze_audio', 'edit_audio', 'transcribe_audio', 'listen_audio', 'probe_video', 'analyze_video', 'convert_audio', 'convert_video', 'run_ffmpeg'];
 const finite = (n, min, max, label) => { if (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max) throw Error(`Invalid ${label}: expected ${min}–${max}`); return n; };
@@ -45,7 +47,7 @@ async function validateFfmpegArgs(workspace, argv) {
     }
   }
 }
-export async function execute(operation, args, {workspace, sessionId = 'cli', signal, config: overrides} = {}) {
+export async function execute(operation, args, {workspace, sessionId = 'cli', signal, config: overrides, videoContext} = {}) {
   if (!operations.includes(operation)) throw Error('Unknown media operation');
   if (!workspace) throw Error('An explicit workspace is required');
   workspace = await fs.realpath(workspace);
@@ -134,12 +136,43 @@ export async function execute(operation, args, {workspace, sessionId = 'cli', si
     } else if (operation === 'probe_video') {
       result = JSON.parse(await call(config.ffprobe, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_format', '-show_streams', '-of', 'json', source]));
       result.analysis_kind = 'metadata_only';
-    } else {
-      if (operation === 'analyze_video' && (typeof args.question !== 'string' || !args.question.trim() || args.question.length > 12000)) throw Error('Provide a video question of at most 12000 characters');
-      const request = {schema: 1, operation, source, workspace, output, sessionId, question: args.question};
-      if (operation === 'analyze_video' && config.backend && !config.backend.native) {
-        throw Error('Configure a native temporal video profile and pack before analyzing video.');
+    } else if (operation === 'analyze_video') {
+      if (typeof args.question !== 'string' || !args.question.trim() || args.question.length > 12000) {
+        throw Error('Provide a video question of at most 12000 characters');
       }
+      const useLegacyBackend =
+        args.use_legacy_backend === true ||
+        (!videoContext?.inDsh &&
+          args.mode === undefined &&
+          !config.videoAnalysisMode &&
+          Boolean(config.backend?.native || config.localAIV2Root || config.backends?.analyze_video));
+      if (useLegacyBackend) {
+        const request = {schema: 1, operation, source, workspace, output, sessionId, question: args.question};
+        if (config.backend && !config.backend.native) {
+          throw Error('Configure a native temporal video profile and pack before analyzing video.');
+        }
+        result = config.backend ? await bundledBackend(request, config, signal) : config.localAIV2Root ? await localV2(request, config, signal) : await commandBackend(request, config, signal);
+      } else {
+        const requestedMode = args.mode ?? config.videoAnalysisMode ?? 'auto';
+        const selected = selectVideoAnalysisMode({
+          requestedMode: args.mode,
+          configuredMode: config.videoAnalysisMode,
+          capabilities: videoContext?.capabilities,
+        });
+        const videoOut = selected === 'native'
+          ? await prepareNativeVideoInput({
+              source, workspace, outputDir: output, args,
+              capabilities: videoContext?.capabilities, config, signal, requestedMode,
+            })
+          : await runUniversalVideo({
+              source, workspace, outputDir: output, args,
+              capabilities: videoContext?.capabilities, config, signal, requestedMode,
+            });
+        result = videoOut.result;
+        artifacts.push(...videoOut.artifacts);
+      }
+    } else {
+      const request = {schema: 1, operation, source, workspace, output, sessionId, question: args.question};
       result = config.backend ? await bundledBackend(request, config, signal) : config.localAIV2Root ? await localV2(request, config, signal) : await commandBackend(request, config, signal);
     }
     signal?.throwIfAborted();
@@ -184,5 +217,15 @@ export async function doctor(overrides) {
   } else {
     checks.native_video_backend = local || {configured:!!config.backends?.analyze_video,ok:!!config.backends?.analyze_video,requires_live_qualification:true};
   }
-  return {checks, platform:process.platform, dsh_peer:'0.2.1-rc.2', windows_qualified:false};
+  checks.universal_video = {
+    ok: Boolean(checks.ffmpeg.ok && checks.ffprobe.ok),
+    mode: 'cpu-frames-whisper',
+  };
+  return {
+    checks,
+    video_analysis_mode: config.videoAnalysisMode || 'auto',
+    platform: process.platform,
+    dsh_peer: '0.2.1-rc.2',
+    windows_qualified: false,
+  };
 }

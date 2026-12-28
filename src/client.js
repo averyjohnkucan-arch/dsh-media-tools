@@ -25,7 +25,8 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
   const labels = {
     ffmpeg:'Audio/video decoder', ffprobe:'Container and stream inspector', dsp:'Audio analysis',
     whisper:'Whisper speech transcription', listen_backend:'Omni audio interpretation',
-    native_video_backend:'Native temporal video interpretation',
+    universal_video:'Universal video fallback (frames + speech)',
+    native_video_backend:'Legacy standalone native video backend',
   };
 
   function Setup() {
@@ -34,8 +35,14 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
     const [whisper,setWhisper] = useState(''), [error,setError] = useState('');
     const [notice,setNotice] = useState(''), [busy,setBusy] = useState(false);
     const [catalog,setCatalog] = useState(null), [showDownloads,setShowDownloads] = useState(false);
+    const [videoMode,setVideoMode] = useState('auto');
     const omni = Boolean(scan?.paths.omni_model && scan?.paths.omni_projector);
-    useEffect(() => { request('status').then(setStatus,e => setError(e.message)); },[]);
+    useEffect(() => {
+      request('status').then(value => {
+        setStatus(value);
+        if (value?.videoAnalysisMode) setVideoMode(value.videoAnalysisMode);
+      }, e => setError(e.message));
+    },[]);
     useEffect(() => {
       if (!showDownloads) return;
       let mounted = true;
@@ -100,6 +107,18 @@ window.__ModuleLoader__.load({id:'dsh-media-tools',factory(require) {
               await request('useDownload',{id:job.id});setNotice('Model selection saved.');setStatus(await request('status'));
             })},'Use downloaded model'));
         }))),
+      h('div',null,
+        h('h3',null,'Video analysis mode'),
+        h('label',null,'Default analyze_video path ',h('select',{value:videoMode,disabled:busy,onChange:event=>setVideoMode(event.target.value)},
+          h('option',{value:'auto'},'Auto — native GPU video when model supports it, universal fallback otherwise'),
+          h('option',{value:'native'},'Native GPU video only (fail if model does not advertise video)'),
+          h('option',{value:'universal'},'Universal frames + speech (force fallback for benchmarking)'))),
+        ' ',
+        h('button',{disabled:busy,onClick:()=>work(async()=>{
+          await request('saveVideoMode',{mode:videoMode});
+          setNotice('Video analysis mode saved.');
+          setStatus(await request('status'));
+        })},'Save mode')),
       h('div',null,
         h('h3',null,'Runtime status'),
         status?.models?.omni && h('p',null,'Omni Captioner model and projector saved.'),

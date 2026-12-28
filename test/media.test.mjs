@@ -51,8 +51,8 @@ test('traversal, symlink escape, bad parameters and malformed input fail cleanly
  await assert.rejects(execute('analyze_audio',{source_path:'bad.mp4'},options));
  assert(!(await fs.readdir(path.join(workspace,'.dsh-media'))).some(n=>n.startsWith('upload-')));
 });
-test('native video rejects missing backend and fake still-image evidence',async() => {
- await assert.rejects(execute('analyze_video',{source_path:'clip.mp4',question:'What happens?'},{workspace,config:{...cfg,localAIV2Root:undefined,backends:{}}}),/Configure/);
+test('native video rejects unsupported native mode and fake still-image command-backend evidence',async() => {
+ await assert.rejects(execute('analyze_video',{source_path:'clip.mp4',question:'What happens?',mode:'native'},{workspace,config:{...cfg,localAIV2Root:undefined,backends:{}}}),/does not advertise native video/i);
  const backend=path.join(workspace,'fake.mjs');
  await fs.writeFile(backend,`process.stdin.resume(); process.stdin.on('end',()=>console.log(JSON.stringify({text:'blue',duration_seconds:2,mode:'static-frames'})));`);
  await assert.rejects(execute('analyze_video',{source_path:'clip.mp4',question:'What happens?'},{workspace,config:{...cfg,localAIV2Root:undefined,backends:{analyze_video:{command:process.execPath,args:[backend]}}}}),/native temporal/);

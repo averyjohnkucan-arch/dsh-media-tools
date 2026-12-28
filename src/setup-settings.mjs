@@ -8,6 +8,7 @@ import {installNativeRuntime} from './runtime-assets.mjs';
 import {doctor} from './core.mjs';
 import {RecommendedModels} from './recommended-models.mjs';
 import {run} from './process.mjs';
+import {VIDEO_ANALYSIS_MODES} from './video-capabilities.mjs';
 
 const omniFiles = {
   omni_model: {name:'Qwen3-Omni-30B-A3B-Captioner-Q4_K_M.gguf', size:18557053312},
@@ -66,12 +67,24 @@ export function createSetupActions(signal, downloads = new RecommendedModels(
     }
     if (action === 'status') {
       const cfg = await loadConfig();
-      return {models:cfg.models || {}, whisperModel:cfg.whisperModel || '', ...await doctor()};
+      return {
+        models: cfg.models || {},
+        whisperModel: cfg.whisperModel || '',
+        videoAnalysisMode: cfg.videoAnalysisMode || 'auto',
+        ...await doctor(),
+      };
     }
     if (action === 'scan') return scanModels(payload.path);
     if (busy) throw Error('Media settings are already being updated.');
     busy = true;
     try {
+      if (action === 'saveVideoMode') {
+        if (!VIDEO_ANALYSIS_MODES.includes(payload.mode)) {
+          throw Error(`Invalid video analysis mode: expected ${VIDEO_ANALYSIS_MODES.join(', ')}.`);
+        }
+        await saveSettings({videoAnalysisMode: payload.mode});
+        return {saved: true, videoAnalysisMode: payload.mode};
+      }
       if (action === 'useDownload') {
         const job = downloads.jobs.get(payload.id);
         if (!job || job.status !== 'complete') throw Error('Finish verifying the model download first.');
