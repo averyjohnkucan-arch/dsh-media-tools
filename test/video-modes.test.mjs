@@ -371,3 +371,143 @@ test('saveVideoMode settings action persists valid modes and rejects invalid mod
     else process.env.DSH_MEDIA_CONFIG = prev;
   }
 });
+
+// Generate a 30-second clip for 2 fps default, 3x3 grid, and chunking tests (100% CPU).
+const longClipPath = path.join(workspace, 'long30.mp4');
+await run(cfg.ffmpeg, [
+  '-nostdin', '-v', 'error', '-y',
+  '-f', 'lavfi', '-i', 'testsrc2=duration=30:size=320x180:rate=10',
+  '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+  longClipPath,
+]);
+
+test('universal mode defaults to 2 fps and packs 60 frames into 3x3 contact sheets', async () => {
+  const {ctx, agent} = makeEnv({model: 'deepseek', basaltCaps: BASALT_CAPS});
+  try {
+    await ctx.plugin(video, cfg);
+    const res = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {
+        source_path: 'long30.mp4',
+        question: 'Inspect 30s clip at default 2 fps',
+        mode: 'universal',
+      },
+      agent,
+      callId: 'call_uni_30s_default',
+      signal: new AbortController().signal,
+    });
+    assert.equal(res.isError, false, JSON.stringify(res));
+    const r = res.value.result;
+    assert.equal(r.sampling.requested_fps, 2);
+    assert.equal(r.sampling.frame_count, 60);
+    assert.equal(r.sampling.layout, 'grid');
+    assert.equal(r.sampling.grid, '3x3');
+    assert.equal(res.value.images.length, 7);
+    assert.equal(r.chunking.has_more, false);
+    assert.equal(r.chunking.next_start_seconds, null);
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});
+
+test('universal mode chunks longer videos at 2 fps instead of lowering frame rate', async () => {
+  const {ctx, agent} = makeEnv({model: 'deepseek', basaltCaps: BASALT_CAPS});
+  try {
+    await ctx.plugin(video, cfg);
+    const chunk1 = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {
+        source_path: 'long30.mp4',
+        question: 'Chunk 1 of 30s clip',
+        mode: 'universal',
+        max_frames: 24,
+      },
+      agent,
+      callId: 'call_uni_chunk_1',
+      signal: new AbortController().signal,
+    });
+    assert.equal(chunk1.isError, false, JSON.stringify(chunk1));
+    const r1 = chunk1.value.result;
+    assert.equal(r1.segment.start_seconds, 0);
+    assert.equal(r1.segment.end_seconds, 12);
+    assert.equal(r1.sampling.frame_count, 24);
+    assert.ok(r1.sampling.effective_fps >= 1.9, `expected ~2 fps, got ${r1.sampling.effective_fps}`);
+    assert.equal(r1.chunking.window_capped, true);
+    assert.equal(r1.chunking.has_more, true);
+    assert.equal(r1.chunking.next_start_seconds, 12);
+    assert.equal(r1.chunking.chunk_index, 1);
+    assert.equal(r1.chunking.total_chunks, 3);
+
+    const chunk2 = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {
+        source_path: 'long30.mp4',
+        question: 'Chunk 2 of 30s clip',
+        mode: 'universal',
+        start_seconds: 12,
+        max_frames: 24,
+      },
+      agent,
+      callId: 'call_uni_chunk_2',
+      signal: new AbortController().signal,
+    });
+    assert.equal(chunk2.isError, false, JSON.stringify(chunk2));
+    const r2 = chunk2.value.result;
+    assert.equal(r2.segment.start_seconds, 12);
+    assert.equal(r2.segment.end_seconds, 24);
+    assert.equal(r2.chunking.chunk_index, 2);
+    assert.equal(r2.chunking.next_start_seconds, 24);
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});
+
+test('native mode chunks longer videos at 2 fps with timestamp_offset instead of lowering fps', async () => {
+  const {ctx, agent} = makeEnv({model: 'glimmer', basaltCaps: BASALT_CAPS});
+  try {
+    await ctx.plugin(video, cfg);
+    const chunk1 = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {
+        source_path: 'long30.mp4',
+        question: 'Native chunk 1',
+        mode: 'native',
+        max_frames: 20,
+      },
+      agent,
+      callId: 'call_nat_chunk_1',
+      signal: new AbortController().signal,
+    });
+    assert.equal(chunk1.isError, false, JSON.stringify(chunk1));
+    const r1 = chunk1.value.result;
+    assert.equal(r1.native_video.fps, 2);
+    assert.equal(r1.segment.duration_seconds, 10);
+    assert.equal(r1.segment.trimmed, true);
+    assert.equal(r1.chunking.window_capped, true);
+    assert.equal(r1.chunking.has_more, true);
+    assert.equal(r1.chunking.next_start_seconds, 10);
+    assert.equal(r1.chunking.total_chunks, 3);
+
+    const chunk2 = await executeOne(ctx, {
+      name: 'analyze_video',
+      arguments: {
+        source_path: 'long30.mp4',
+        question: 'Native chunk 2',
+        mode: 'native',
+        start_seconds: 10,
+        max_frames: 20,
+      },
+      agent,
+      callId: 'call_nat_chunk_2',
+      signal: new AbortController().signal,
+    });
+    assert.equal(chunk2.isError, false, JSON.stringify(chunk2));
+    const r2 = chunk2.value.result;
+    assert.equal(r2.native_video.timestamp_offset, 10);
+    assert.equal(r2.native_video.fps, 2);
+    assert.equal(r2.chunking.chunk_index, 2);
+    assert.equal(r2.chunking.next_start_seconds, 20);
+  } finally {
+    await ctx.fiber.dispose();
+  }
+});

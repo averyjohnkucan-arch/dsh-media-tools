@@ -1,6 +1,6 @@
 {
   "name": "dsh-media-tools",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Portable audio and native temporal video tools, Cordis plugins, agent skills, CLI and MCP server",
   "type": "module",
   "license": "MIT",

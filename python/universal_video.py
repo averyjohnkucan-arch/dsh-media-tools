@@ -1,4 +1,4 @@
-"""CPU-only universal video frame sampler with timestamp badges and optional 2x2 contact sheets."""
+"""CPU-only universal video frame sampler with timestamp badges, adaptive 2x2/3x3/4x4 contact sheets, and 2 fps chunking."""
 from __future__ import annotations
 
 import argparse
@@ -77,13 +77,16 @@ def probe(ffprobe: str, source: str) -> dict:
     }
 
 
-def draw_badge(img: 'Image.Image', text: str) -> 'Image.Image':
+def draw_badge(img: 'Image.Image', text: str, font_size: int = 16) -> 'Image.Image':
     if not HAS_PIL:
         return img
     out = img.convert('RGBA')
     overlay = Image.new('RGBA', out.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    font = ImageFont.load_default()
+    try:
+        font = ImageFont.load_default(size=font_size)
+    except TypeError:
+        font = ImageFont.load_default()
     bbox = draw.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
     pad_x, pad_y = 6, 4
@@ -92,20 +95,24 @@ def draw_badge(img: 'Image.Image', text: str) -> 'Image.Image':
     return Image.alpha_composite(out, overlay).convert('RGB')
 
 
-def make_grid(tiles: list[tuple['Image.Image', float]], out_path: Path) -> tuple[int, int]:
+def make_grid(tiles: list[tuple['Image.Image', float]], out_path: Path, cols: int = 2, font_size: int = 16) -> tuple[int, int]:
     gutter = 4
     cell_w = max(im.width for im, _ in tiles)
     cell_h = max(im.height for im, _ in tiles)
-    cols = 2
-    rows = 2 if len(tiles) > 2 else 1
-    canvas = Image.new('RGB', (cols * cell_w + gutter * (cols + 1), rows * cell_h + gutter * (rows + 1)), (18, 18, 22))
+    rows = max(1, math.ceil(len(tiles) / cols))
+    actual_cols = min(cols, len(tiles)) if rows == 1 else cols
+    canvas = Image.new(
+        'RGB',
+        (actual_cols * cell_w + gutter * (actual_cols + 1), rows * cell_h + gutter * (rows + 1)),
+        (18, 18, 22),
+    )
     for idx, (im, ts) in enumerate(tiles):
-        r, c = divmod(idx, cols)
-        labeled = draw_badge(im, fmt_ts(ts))
+        r, c = divmod(idx, actual_cols)
+        labeled = draw_badge(im, fmt_ts(ts), font_size=font_size)
         x = gutter + c * (cell_w + gutter) + (cell_w - labeled.width) // 2
         y = gutter + r * (cell_h + gutter) + (cell_h - labeled.height) // 2
         canvas.paste(labeled, (x, y))
-    canvas.save(out_path, format='JPEG', quality=85, optimize=True)
+    canvas.save(out_path, format='JPEG', quality=84, optimize=True)
     return canvas.width, canvas.height
 
 
@@ -115,8 +122,8 @@ def main() -> None:
     parser.add_argument('output_dir')
     parser.add_argument('--start', type=float, default=0.0)
     parser.add_argument('--duration', type=float, default=None)
-    parser.add_argument('--fps', type=float, default=None)
-    parser.add_argument('--max-frames', type=int, default=16)
+    parser.add_argument('--fps', type=float, default=2.0)
+    parser.add_argument('--max-frames', type=int, default=None)
     parser.add_argument('--layout', choices=['auto', 'frames', 'grid'], default='auto')
     parser.add_argument('--max-edge', type=int, default=768)
     args = parser.parse_args()
@@ -134,24 +141,29 @@ def main() -> None:
     if total_dur > 0 and start >= total_dur:
         raise RuntimeError(f'start_seconds ({start}) must be less than video duration ({total_dur:.2f}s)')
     if args.duration is not None:
-        seg_dur = max(0.05, float(args.duration))
+        requested_dur = max(0.05, float(args.duration))
         if total_dur > 0:
-            seg_dur = min(seg_dur, max(0.05, total_dur - start))
+            requested_dur = min(requested_dur, max(0.05, total_dur - start))
     else:
-        seg_dur = max(0.05, total_dur - start) if total_dur > 0 else 30.0
+        requested_dur = max(0.05, total_dur - start) if total_dur > 0 else 120.0
 
-    max_frames = max(1, min(48, int(args.max_frames)))
-    if args.fps is not None and args.fps > 0:
-        target_count = max(1, min(max_frames, int(round(seg_dur * args.fps)) or 1))
-        sample_fps = target_count / seg_dur
+    sample_fps = float(args.fps) if args.fps is not None else 2.0
+    if not math.isfinite(sample_fps) or sample_fps <= 0:
+        raise RuntimeError(f'Invalid fps: {args.fps}')
+
+    if args.layout == 'frames' or not HAS_PIL:
+        default_max_frames = 20
+        hard_max_frames = 48 if (args.layout == 'frames' and HAS_PIL) else 20
     else:
-        if seg_dur < 0.5:
-            target_count = 1
-        elif seg_dur <= 4.0:
-            target_count = min(max_frames, max(4, int(math.ceil(seg_dur * 2.0))))
-        else:
-            target_count = min(max_frames, max(4, int(math.ceil(seg_dur))))
-        sample_fps = target_count / seg_dur
+        default_max_frames = 240
+        hard_max_frames = 288
+    raw_max_frames = default_max_frames if args.max_frames is None else int(args.max_frames)
+    max_frames = max(1, min(hard_max_frames, raw_max_frames))
+
+    max_window = max_frames / sample_fps
+    window_capped = requested_dur > max_window + 1e-6
+    seg_dur = min(requested_dur, max_window)
+    target_count = max(1, min(max_frames, int(math.ceil(seg_dur * sample_fps - 1e-6))))
 
     chosen_layout = args.layout
     if chosen_layout == 'auto':
@@ -159,7 +171,16 @@ def main() -> None:
     if chosen_layout == 'grid' and not HAS_PIL:
         chosen_layout = 'frames'
 
-    edge = min(args.max_edge, 512) if chosen_layout == 'grid' else args.max_edge
+    if chosen_layout == 'grid':
+        if target_count <= 48:
+            cols, per_sheet, grid_label, edge, badge_size = 2, 4, '2x2', min(args.max_edge, 512), 16
+        elif target_count <= 144:
+            cols, per_sheet, grid_label, edge, badge_size = 3, 9, '3x3', min(args.max_edge, 448), 15
+        else:
+            cols, per_sheet, grid_label, edge, badge_size = 4, 16, '4x4', min(args.max_edge, 384), 14
+    else:
+        cols, per_sheet, grid_label, edge, badge_size = 1, 1, None, args.max_edge, 16
+
     scale = (
         f"scale=w='if(gte(iw,ih),min({edge},iw),-2)':"
         f"h='if(gte(iw,ih),-2,min({edge},ih))':flags=bicubic"
@@ -169,7 +190,7 @@ def main() -> None:
         ffmpeg, '-nostdin', '-hide_banner', '-y', *INPUT_POLICY,
         '-ss', f'{start:.6f}', '-i', args.source, '-t', f'{seg_dur:.6f}',
         '-map', f"0:{meta['video_stream_index']}", '-an', '-sn',
-        '-vf', vf, '-frames:v', str(max_frames),
+        '-vf', vf, '-frames:v', str(target_count),
         '-q:v', '3', str(raw_dir / 'raw-%04d.jpg'),
     ]
     res = run_cmd(cmd, timeout=300)
@@ -198,11 +219,11 @@ def main() -> None:
     if chosen_layout == 'grid' and HAS_PIL:
         loaded = [(Image.open(p).convert('RGB'), ts) for p, ts in zip(raw_files, timestamps)]
         try:
-            for g_idx in range(0, len(loaded), 4):
-                chunk = loaded[g_idx:g_idx + 4]
-                fname = f'sheet-{g_idx // 4 + 1:03d}.jpg'
+            for g_idx in range(0, len(loaded), per_sheet):
+                chunk = loaded[g_idx:g_idx + per_sheet]
+                fname = f'sheet-{g_idx // per_sheet + 1:03d}.jpg'
                 dest = out_dir / fname
-                w, h = make_grid(chunk, dest)
+                w, h = make_grid(chunk, dest, cols=cols, font_size=badge_size)
                 images_out.append({
                     'filename': fname,
                     'mimeType': 'image/jpeg',
@@ -219,7 +240,7 @@ def main() -> None:
             dest = out_dir / fname
             if HAS_PIL:
                 with Image.open(src_p) as im:
-                    labeled = draw_badge(im.convert('RGB'), fmt_ts(ts))
+                    labeled = draw_badge(im.convert('RGB'), fmt_ts(ts), font_size=badge_size)
                     labeled.save(dest, format='JPEG', quality=85, optimize=True)
                     w, h = labeled.size
             else:
@@ -238,12 +259,28 @@ def main() -> None:
         p.unlink(missing_ok=True)
     raw_dir.rmdir()
 
+    end_seconds = round(start + seg_dur, 3)
+    has_more = (total_dur > 0) and (start + seg_dur < total_dur - 0.05)
+    next_start_seconds = end_seconds if has_more else None
+    remaining_seconds = round(max(0.0, total_dur - (start + seg_dur)), 3) if total_dur > 0 else 0.0
+    chunk_index = int(math.floor((start + 1e-6) / max_window)) + 1
+    total_chunks = max(1, int(math.ceil((total_dur - 1e-6) / max_window))) if total_dur > 0 else 1
+
     result = {
         'duration_seconds': round(total_dur or seg_dur, 3),
         'segment': {
             'start_seconds': round(start, 3),
             'duration_seconds': round(seg_dur, 3),
-            'end_seconds': round(start + seg_dur, 3),
+            'end_seconds': end_seconds,
+        },
+        'chunking': {
+            'chunk_index': chunk_index,
+            'total_chunks': total_chunks,
+            'chunk_duration_seconds': round(max_window, 3),
+            'window_capped': bool(window_capped),
+            'has_more': bool(has_more),
+            'next_start_seconds': next_start_seconds,
+            'remaining_seconds': remaining_seconds,
         },
         'video_metadata': {
             'width': meta['width'],
@@ -255,7 +292,9 @@ def main() -> None:
         },
         'sampling': {
             'layout': chosen_layout,
+            'grid': grid_label,
             'requested_layout': args.layout,
+            'requested_fps': round(sample_fps, 4),
             'frame_count': len(raw_files),
             'image_count': len(images_out),
             'effective_fps': round(len(raw_files) / max(0.05, seg_dur), 3),
